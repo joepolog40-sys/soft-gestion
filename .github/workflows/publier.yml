@@ -1,0 +1,58 @@
+# Fabrique l'installateur Windows et publie la version. Les logiciels installés l'annoncent ensuite.
+name: Publier une version
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Numéro de version, plus grand que le précédent (ex. 1.0.1)"
+        required: true
+
+permissions:
+  contents: write
+
+concurrency: publier
+
+env:
+  VERSION: ${{ inputs.version }}
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  controle:
+    name: Contrôles avant de commencer
+    runs-on: ubuntu-latest
+    steps:
+      - name: Numéro de version et dépôt public
+        run: |
+          [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::Publier depuis la branche main."; exit 1; }
+          [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Format attendu : 1.2.3"; exit 1; }
+          [ "$(gh api "repos/$GITHUB_REPOSITORY" --jq .visibility)" = public ] || { echo "::error::Ce dépôt doit rester public, sinon le logiciel installé ne voit pas ses mises à jour."; exit 1; }
+          DERNIERE=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 100 --json tagName --jq '.[].tagName' | sed 's/^v//' | sort -V | tail -1)
+          if [ -n "$DERNIERE" ] && { [ "$VERSION" = "$DERNIERE" ] || [ "$(printf '%s\n%s\n' "$DERNIERE" "$VERSION" | sort -V | tail -1)" != "$VERSION" ]; }; then
+            echo "::error::$VERSION doit être plus grand que $DERNIERE."; exit 1
+          fi
+
+  verifier:
+    needs: controle
+    uses: ./.github/workflows/verifier.yml
+
+  publier:
+    name: Publier
+    needs: verifier
+    runs-on: windows-latest
+    timeout-minutes: 25
+    defaults: { run: { shell: bash } }
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm version "$VERSION" --no-git-tag-version --allow-same-version
+      - run: npm run installateur
+      - name: Publier l'installateur
+        run: |
+          git tag -f "v$VERSION" "$GITHUB_SHA"
+          git push -f origin "refs/tags/v$VERSION"
+          gh release create "v$VERSION" --verify-tag --latest --title "Soft Gestion $VERSION" \
+            --notes "Les logiciels installés proposent la mise à jour. Pour une première installation : télécharger le fichier .exe et l'ouvrir." \
+            "installateur/Soft-Gestion-Installateur-$VERSION.exe" "installateur/Soft-Gestion-Installateur-$VERSION.exe.blockmap" installateur/latest.yml

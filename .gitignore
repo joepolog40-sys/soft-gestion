@@ -1,0 +1,12 @@
+node_modules/
+dist/
+installateur/
+installateur-suivant/
+test-results/
+playwright-report/
+# Aucune donnée réelle dans ce dépôt
+*.sqlite
+*.sqlite-*
+*.xls
+*.xlsx
+*.pdf

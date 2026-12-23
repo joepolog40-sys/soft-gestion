@@ -1,0 +1,95 @@
+{
+  "name": "soft-gestion",
+  "productName": "Soft Gestion",
+  "version": "0.2.1",
+  "description": "Logiciel de gestion pour une menuiserie : heures, projets, acomptes et factures QR",
+  "author": "Jo",
+  "private": true,
+  "license": "UNLICENSED",
+  "main": "dist/bureau/main.cjs",
+  "engines": {
+    "node": ">=22.13"
+  },
+  "scripts": {
+    "types": "tsc --noEmit",
+    "test": "vitest run",
+    "construire": "node outils/construire.mjs",
+    "demarrer": "npm run construire && electron .",
+    "figer-structure": "node outils/figer.mjs",
+    "test:ecran": "npm run construire && playwright test",
+    "installateur": "npm run construire && electron-builder --win --x64 --publish never"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.12",
+    "pdfkit": "^0.21.0",
+    "swissqrbill": "^4.4.4",
+    "write-excel-file": "^4.1.23"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.66.1",
+    "@types/node": "^26.6.12",
+    "@types/pdfkit": "^0.17.7",
+    "@types/pngjs": "^6.0.5",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.4.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.28.2",
+    "jsqr": "^1.4.0",
+    "lucide-react": "^1.96.0",
+    "pngjs": "^7.0.0",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.5",
+    "vitest": "^5.1.2"
+  },
+  "build": {
+    "appId": "ch.softgestion.app",
+    "productName": "Soft Gestion",
+    "copyright": "© 2026",
+    "directories": {
+      "output": "installateur",
+      "buildResources": "ressources"
+    },
+    "files": [
+      "dist/**",
+      "!dist/**/*.map",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "icon": "ressources/icone.png"
+    },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "joepolog40-sys",
+        "repo": "soft-gestion",
+        "releaseType": "release"
+      }
+    ],
+    "nsis": {
+      "oneClick": false,
+      "perMachine": true,
+      "allowToChangeInstallationDirectory": false,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Soft Gestion",
+      "installerLanguages": [
+        "fr_FR"
+      ],
+      "language": "1036",
+      "deleteAppDataOnUninstall": false,
+      "artifactName": "Soft-Gestion-Installateur-${version}.${ext}"
+    }
+  }
+}

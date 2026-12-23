@@ -1,0 +1,72 @@
+name: Vérifier et construire
+
+on:
+  pull_request:
+  workflow_dispatch:
+  # Publier une version repasse d'abord par tous ces tests.
+  workflow_call:
+
+concurrency:
+  group: verifier-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  tests:
+    name: Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with: { node-version: 24, cache: npm }
+      - run: sudo apt-get update && sudo apt-get install -y poppler-utils xvfb
+      - run: npm ci
+      - run: npm run types
+      - run: npm test
+      - run: xvfb-run -a npm run test:ecran
+
+  windows:
+    name: Installateur Windows
+    runs-on: windows-latest
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm test
+      - run: npm run installateur
+      - name: Installer comme sur un vrai poste
+        shell: pwsh
+        run: |
+          $installateur = Get-ChildItem installateur/*.exe | Select-Object -First 1
+          Start-Process $installateur.FullName -ArgumentList '/S' -Wait
+          $exe = "$env:ProgramFiles\Soft Gestion\Soft Gestion.exe"
+          if (-not (Test-Path $exe)) { throw "Le logiciel n'est pas dans Program Files" }
+          if (-not (Test-Path "$env:PUBLIC\Desktop\Soft Gestion.lnk")) { throw 'Le raccourci du bureau manque' }
+          "LOGICIEL_INSTALLE=$exe" >> $env:GITHUB_ENV
+      - name: Tester le programme installé
+        run: npx playwright test --trace off
+      - name: Se mettre à jour comme sur un vrai poste
+        shell: pwsh
+        run: |
+          npx electron-builder --win --x64 --publish never "-c.extraMetadata.version=99.0.0" "-c.directories.output=installateur-suivant"
+          if ($LASTEXITCODE) { throw 'La version suivante ne se construit pas' }
+          $env:VERSION_SUIVANTE = '99.0.0'
+          npx playwright test -c playwright.maj.config.ts --trace off
+          if ($LASTEXITCODE) { throw 'La mise à jour a échoué' }
+      - name: Désinstaller
+        shell: pwsh
+        run: |
+          Start-Process "$env:ProgramFiles\Soft Gestion\Uninstall Soft Gestion.exe" -ArgumentList '/S' -Wait
+          Start-Sleep 10
+          if (Test-Path "$env:ProgramFiles\Soft Gestion\Soft Gestion.exe") { throw 'La désinstallation a échoué' }
+      - uses: actions/upload-artifact@v6
+        with:
+          name: installateur-windows
+          path: installateur/*.exe
+          retention-days: 14
+          if-no-files-found: error

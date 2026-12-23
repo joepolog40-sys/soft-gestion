@@ -1,0 +1,2 @@
+# Données de test figées : mêmes octets partout, aussi sous Windows.
+tests/structures/* -text
