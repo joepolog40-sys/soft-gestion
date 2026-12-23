@@ -1,6 +1,6 @@
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, sep } from 'node:path'
 import { _electron, expect, test as base, type ElectronApplication, type Page } from '@playwright/test'
 
 // Parcours complets dans le vrai logiciel, avec des données inventées dans un dossier temporaire.
@@ -691,6 +691,38 @@ test('les dépenses se notent et le bilan de l’année se calcule', async ({ l 
   expect(readdirSync(join(dossier, 'Soft Gestion', 'Bilans')).sort().map((n) => n.split('.').pop())).toEqual(['pdf', 'xlsx'])
 })
 
+test('seul un dossier s’ouvre, et seule la page du logiciel est écoutée', async ({ l }) => {
+  const { page, appli, dossier } = l
+  await appli.evaluate(({ shell }) => {
+    const ouverts: string[] = []
+    Object.assign(globalThis, { ouverts })
+    shell.openPath = async (chemin) => { ouverts.push(chemin); return '' }
+  })
+  const programme = join(dossier, 'programme.exe')
+  writeFileSync(programme, 'inoffensif')
+  const ouvrirDossier = (chemin: string) => page.evaluate((c) => window.pont.appeler('bureau', 'ouvrirDossier', [c]), chemin)
+  expect((await ouvrirDossier(programme)).ok).toBe(false)
+  expect((await ouvrirDossier(join(dossier, 'absent'))).ok).toBe(false)
+  expect((await ouvrirDossier(dossier)).ok).toBe(true)
+  expect(await appli.evaluate(() => (globalThis as unknown as { ouverts: string[] }).ouverts)).toEqual([dossier + sep])
+
+  expect(await page.evaluate(async () => Promise.all(['geolocation', 'camera', 'microphone', 'notifications']
+    .map(async (name) => (await navigator.permissions.query({ name: name as PermissionName })).state)))).not.toContain('granted')
+
+  // Une autre fenêtre, même avec le même pont, n'obtient rien.
+  const autre = appli.waitForEvent('window')
+  await appli.evaluate(({ app, BrowserWindow }) => {
+    const preload = `${app.getAppPath()}/dist/bureau/preload.cjs`
+    const fenetre = new BrowserWindow({ show: false, webPreferences: { preload, sandbox: true, contextIsolation: true } })
+    void fenetre.loadURL(BrowserWindow.getAllWindows().find((f) => f !== fenetre)!.webContents.getURL())
+  })
+  const etrangere = await autre
+  await etrangere.waitForLoadState()
+  const reponse = await etrangere.evaluate(() => window.pont.appeler('lecture', 'clients', []).then(() => 'répondu', (e: Error) => e.message))
+  expect(reponse).toContain('Appel refusé')
+  await etrangere.close()
+})
+
 test('le dossier de sauvegarde se choisit, et se recharge sur un ordinateur vide', async ({ l }) => {
   let { page } = l
   const kDrive = join(l.dossier, 'kDrive')
@@ -734,6 +766,9 @@ test('le dossier de sauvegarde se choisit, et se recharge sur un ordinateur vide
   await choisir(join(sous, readdirSync(sous).find((n) => n.endsWith('.sqlite'))!))
   await carte().getByRole('button', { name: 'Chercher un fichier…' }).click()
   await expect(page.getByRole('dialog', { name: 'Recharger cette sauvegarde ?' })).toBeVisible()
+  // Le compte et les dossiers qu'elle remettrait se lisent avant d'accepter.
+  await expect(page.getByRole('dialog').getByText('CH93 0076 2011 6238 5295 7')).toBeVisible()
+  await expect(page.getByRole('dialog').getByText('Alex Exemple et Sam Modèle')).toBeVisible()
   await photo(page, 'sauvegarde-recharger')
   const ferme = l.appli.waitForEvent('close')
   await page.getByRole('dialog').getByRole('button', { name: 'Recharger' }).click()

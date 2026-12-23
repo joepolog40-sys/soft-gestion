@@ -131,6 +131,8 @@ describe('reprise de données existantes', () => {
     ['un client inconnu', '« c9 » est introuvable', (f) => { f.pieces[1]!.client = 'c9' }],
     ['une heure inconnue', '« h9 » est introuvable', (f) => { f.pieces[1]!.heures = ['h9'] }],
     ['une date impossible', "la date d'une facture", (f) => { f.pieces[1]!.date = '2026-02-30' }],
+    ['un numéro qui est un chemin', "le numéro d'une facture", (f) => { f.pieces[1]!.numero = '/../../ailleurs' }],
+    ['un numéro sans fin', "le numéro d'une facture", (f) => { f.pieces[1]!.numero = '1e999' }],
     ['un PDF abîmé', "un PDF n'est pas valable", (f) => { f.pieces[1]!.pdf = 'AAAA' }],
     ['une étape inconnue', "l'étape n'existe pas", (f) => { f.heures[0]!.etape = 7 }],
   ])('avec %s, rien n’est gardé', (_, message, abimer) => {

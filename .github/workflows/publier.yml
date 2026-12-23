@@ -8,14 +8,14 @@ on:
         description: "Numéro de version, plus grand que le précédent (ex. 1.0.1)"
         required: true
 
+# Seul le dernier travail peut publier, et il n'installe ni ne lance aucun module.
 permissions:
-  contents: write
+  contents: read
 
 concurrency: publier
 
 env:
   VERSION: ${{ inputs.version }}
-  GH_TOKEN: ${{ github.token }}
 
 jobs:
   controle:
@@ -23,6 +23,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Numéro de version et dépôt public
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           [ "$GITHUB_REF" = refs/heads/main ] || { echo "::error::Publier depuis la branche main."; exit 1; }
           [[ "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Format attendu : 1.2.3"; exit 1; }
@@ -36,20 +38,50 @@ jobs:
     needs: controle
     uses: ./.github/workflows/verifier.yml
 
-  publier:
-    name: Publier
+  construire:
+    name: Construire
     needs: verifier
     runs-on: windows-latest
     timeout-minutes: 25
     defaults: { run: { shell: bash } }
     steps:
       - uses: actions/checkout@v6
+        with: { persist-credentials: false }
       - uses: actions/setup-node@v6
         with: { node-version: 24, cache: npm }
       - run: npm ci
       - run: npm version "$VERSION" --no-git-tag-version --allow-same-version
       - run: npm run installateur
+      - uses: actions/upload-artifact@v6
+        with:
+          name: publication
+          path: |
+            installateur/Soft-Gestion-Installateur-${{ inputs.version }}.exe
+            installateur/Soft-Gestion-Installateur-${{ inputs.version }}.exe.blockmap
+            installateur/latest.yml
+          retention-days: 7
+          if-no-files-found: error
+
+  publier:
+    name: Publier
+    needs: construire
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v7
+        with: { name: publication, path: installateur }
+      - name: Contrôler les fichiers reçus
+        run: |
+          EXE="installateur/Soft-Gestion-Installateur-$VERSION.exe"
+          [ "$(find installateur -type f | wc -l)" = 3 ] && [ -f "$EXE" ] && [ -f "$EXE.blockmap" ] || { echo "::error::Fichiers inattendus."; exit 1; }
+          grep -qx "version: $VERSION" installateur/latest.yml || { echo "::error::latest.yml annonce une autre version."; exit 1; }
+          grep -qF "sha512: $(openssl dgst -sha512 -binary "$EXE" | base64 -w0)" installateur/latest.yml || { echo "::error::L'installateur ne correspond pas à son empreinte."; exit 1; }
       - name: Publier l'installateur
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           git tag -f "v$VERSION" "$GITHUB_SHA"
           git push -f origin "refs/tags/v$VERSION"

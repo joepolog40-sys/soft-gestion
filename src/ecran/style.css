@@ -251,6 +251,11 @@ dialog .saisie .champ { flex-basis: 180px; }
 /* Sauvegardes */
 .sauvegarde .libelle { display: block; }
 .sauvegarde strong { overflow-wrap: anywhere; }
+.repris { margin: 14px 0; display: grid; gap: 8px; }
+.repris div { display: grid; grid-template-columns: 150px 1fr; gap: 12px; }
+.repris dt { color: var(--attenue); }
+.repris dd { margin: 0; overflow-wrap: anywhere; }
+.repris .erreur { display: block; }
 .etat { display: flex; gap: 8px; align-items: flex-start; margin: 10px 0; }
 .etat svg { flex: none; margin-top: 2px; }
 .etat.reussi { color: var(--vert); }

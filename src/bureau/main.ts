@@ -1,7 +1,7 @@
-import { readFileSync } from 'node:fs'
+import { readFileSync, statSync } from 'node:fs'
 import { release, version as nomSysteme } from 'node:os'
-import { dirname, join } from 'node:path'
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, session, shell } from 'electron'
+import { dirname, join, sep } from 'node:path'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, session, shell, type IpcMainEvent, type IpcMainInvokeEvent } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import { formaterMontant } from '../commun/argent'
 import { formaterDate } from '../commun/dates'
@@ -20,7 +20,7 @@ import { lireReglages } from '../noyau/reglages'
 import {
   choisirDossierSauvegarde, decrireSauvegarde, etatSauvegarde, restaurer, sauvegarderAvant, sauvegarderJour,
 } from '../noyau/sauvegarde'
-import { lancerInstallateur } from './elevation'
+import { installateurIntact, lancerInstallateur } from './elevation'
 import { suivreMisesAJour, type SuiviMisesAJour } from './misesAJour'
 import type { Api, EtatSecours, Reponse } from './pont'
 
@@ -129,6 +129,7 @@ function demarrerMisesAJour(): void {
       }
       sauvegarderJour(ctx)
     },
+    intact: installateurIntact,
     lancer: (installateur) => lancerInstallateur(installateur).catch((e: Error) => {
       console.warn(`PowerShell indisponible : ${e.message}`)
       autoUpdater.quitAndInstall(true, true)
@@ -190,7 +191,9 @@ function creerApiBureau(): Api['bureau'] {
       return r.filePaths[0] ? readFileSync(r.filePaths[0], 'utf8') : null
     },
     ouvrirDossier: async (chemin) => {
-      if (await shell.openPath(chemin)) throw new ErreurMetier(`Le dossier ${chemin} est introuvable.`)
+      // Windows lancerait un programme : seul un dossier s'ouvre. Le séparateur final écarte un programme du même nom.
+      const dossier = statSync(chemin, { throwIfNoEntry: false })?.isDirectory()
+      if (!dossier || await shell.openPath(chemin.endsWith(sep) ? chemin : chemin + sep)) throw new ErreurMetier(`Le dossier ${chemin} est introuvable.`)
     },
     ouvrirPdf: (id) => ouvrirFichier(cheminPdf(ctx, id)),
     montrerPdf: async (id) => shell.showItemInFolder(cheminPdf(ctx, id)),
@@ -279,6 +282,10 @@ function creerApiBureau(): Api['bureau'] {
   }
 }
 
+/** Seule la page du logiciel est écoutée, jamais un cadre qu'elle contient, comme l'aperçu d'un PDF. */
+const deLaPage = (e: IpcMainEvent | IpcMainInvokeEvent): boolean =>
+  e.sender === fenetre?.webContents && e.senderFrame?.parent === null && e.senderFrame.url.startsWith('file:')
+
 async function repondre(groupe: string, nom: string, args: unknown[]): Promise<Reponse> {
   try {
     const fonctions = Object.hasOwn(api, groupe) ? (api as unknown as Record<string, Record<string, (...a: unknown[]) => unknown>>)[groupe]! : {}
@@ -345,9 +352,13 @@ function demarrer(): void {
     return
   }
   api = { ...creerApi(ctx), bureau: creerApiBureau() }
-  ipcMain.handle('api', (_, groupe: string, nom: string, args: unknown[]) => repondre(groupe, nom, args))
+  ipcMain.handle('api', (e, groupe: string, nom: string, args: unknown[]) => {
+    if (!deLaPage(e)) throw new Error('Appel refusé')
+    return repondre(groupe, nom, args)
+  })
   Menu.setApplicationMenu(null)
   session.defaultSession.setPermissionRequestHandler((_, __, repondreDemande) => repondreDemande(false))
+  session.defaultSession.setPermissionCheckHandler(() => false)
   creerFenetre()
   try {
     relierDossiers(ctx)

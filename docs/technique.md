@@ -31,6 +31,15 @@ Une nouvelle fonction s'ajoute dans `src/noyau`, puis dans `src/noyau/api.ts` : 
 - Aucun fichier existant n'est écrasé dans les dossiers de l'entreprise.
 - La structure des données peut changer, mais toute ancienne sauvegarde doit se recharger, complète et juste (voir « Anciennes sauvegardes »).
 
+## Sécurité
+
+- Un chemin lu dans la base n'est jamais donné tel quel à Windows. Un PDF passe par `pdfGarde` (`fichiers.ts`), un dossier par `ouvrirDossier` (`main.ts`), qui n'ouvre rien d'autre qu'un dossier.
+- `ranger` refuse d'écrire hors du dossier prévu. Un numéro de facture sert de nom de dossier : il est contrôlé à la saisie et à la reprise.
+- Le programme ne répond qu'à la page du logiciel (`deLaPage`), et toutes les permissions du navigateur sont refusées.
+- L'installateur téléchargé est comparé à son empreinte juste avant de recevoir les droits d'administrateur.
+- Dans `publier.yml`, le travail qui installe les modules n'a aucun jeton pour publier. Celui qui publie n'installe aucun module. Garder les deux séparés.
+- Ces règles sont vérifiées par `tests/securite.test.ts`, `tests/misesAJour.test.ts` et `tests/ecran`.
+
 ## Revenir en arrière
 
 `src/noyau/retrait.ts`. Tout document émis peut repasser en brouillon ou être supprimé. `prevoirRetrait` dit à l'écran ce que cela change, ou ce qui l'empêche et quoi faire d'abord.
@@ -91,6 +100,7 @@ Tout est dans `%APPDATA%\Soft Gestion\donnees` : `gestion.sqlite`, `factures\<an
 `src/noyau/sauvegarde.ts`. À l'ouverture et à la fermeture du logiciel, ou à l'arrêt de Windows (une sauvegarde qui échoue est réessayée toutes les dix minutes) : une copie vérifiée de la base dans `sauvegardes`, puis la même, avec les PDF, dans `Sauvegarde Soft Gestion` du dossier choisi dans les réglages. L'essai utilise `Sauvegarde Soft Gestion (essai)`. On garde 30 jours et la première copie de chaque mois.
 
 - Une sauvegarde du jour que ce logiciel n'a pas écrite lui-même (autre ordinateur, avant une restauration) est mise de côté, jamais remplacée. `etat-sauvegarde.json` garde son empreinte et la date du dernier succès ou échec.
+- Une sauvegarde rechargée n'est pas crue sur parole, car le dossier choisi peut être partagé. Seuls les PDF sont copiés, une base avec un déclencheur ou une vue est refusée, et `apercuSauvegarde` montre le compte bancaire et les dossiers qu'elle remettrait.
 - « Réussie » veut dire écrite dans le dossier. Le logiciel ne sait pas si kDrive l'a déjà envoyée en ligne.
 - `restaurer` travaille sur une copie : contrôle, migrations, PDF, puis remplacement. En cas d'échec, les données en place n'ont pas bougé.
 

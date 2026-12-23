@@ -3,7 +3,7 @@ import { useEffect, useState, type ReactNode } from 'react'
 import type { EtatMiseAJour } from '../../bureau/pont'
 import { erreurIban, formaterIban } from '../../commun/iban'
 import type { ModeArrondi } from '../../commun/argent'
-import type { Adresse, Sauvegarde, Reglages as TypeReglages } from '../../commun/types'
+import type { Adresse, ReglageRepris, Sauvegarde, Reglages as TypeReglages } from '../../commun/types'
 import { bureau, ecriture, lecture, useDonnees } from '../api'
 import { Bouton, Champ, ChampEntier, ChampMontant, Confirmer, Entete, Texte, useAction } from '../composants'
 import { useNavigation } from '../navigation'
@@ -182,9 +182,13 @@ function Sauvegardes({ essai }: { essai: boolean }) {
   const [relire, setRelire] = useState(0)
   const { donnees: etat } = useDonnees(bureau.etatSauvegarde, [relire])
   const { donnees: liste } = useDonnees(lecture.sauvegardes, [relire])
-  const [choisie, setChoisie] = useState<Sauvegarde | null>(null)
+  const [choisie, setChoisie] = useState<(Sauvegarde & { reglages: ReglageRepris[] }) | null>(null)
   const { enCours, lancer } = useAction()
   const agir = (action: () => Promise<unknown>) => void lancer(async () => { await action(); setRelire((n) => n + 1) })
+  const choisir = (s: () => Promise<Sauvegarde | null>) => void lancer(async () => {
+    const sauvegarde = await s()
+    if (sauvegarde) setChoisie({ ...sauvegarde, reglages: await lecture.apercuSauvegarde(sauvegarde.chemin) })
+  })
   const groupe = (lieu: Sauvegarde['lieu'], titre: string) => {
     const s = liste?.filter((x) => x.lieu === lieu) ?? []
     return s.length > 0 && <optgroup label={titre}>{s.map((x) => <option key={x.chemin} value={x.chemin}>{quand(x.date)}{x.essai && !essai ? ' (essai)' : ''}{essai && lieu === 'dossier' && !x.essai ? ' (vrai travail)' : ''}</option>)}</optgroup>
@@ -214,15 +218,18 @@ function Sauvegardes({ essai }: { essai: boolean }) {
       </div>
       <h3>Recharger une sauvegarde</h3>
       <div className="boutons gauche">
-        <select aria-label="Sauvegarde à recharger" value="" onChange={(e) => setChoisie(liste?.find((s) => s.chemin === e.target.value) ?? null)}>
+        <select aria-label="Sauvegarde à recharger" value="" disabled={enCours} onChange={(e) => { const { value } = e.target; choisir(async () => liste?.find((s) => s.chemin === value) ?? null) }}>
           <option value="">Choisir une date…</option>{groupe('dossier', 'Dossier de sauvegarde')}{groupe('ordinateur', 'Cet ordinateur')}
         </select>
-        <Bouton disabled={enCours} onClick={() => void lancer(async () => setChoisie(await bureau.choisirSauvegarde()))}>Chercher un fichier…</Bouton>
+        <Bouton disabled={enCours} onClick={() => choisir(bureau.choisirSauvegarde)}>Chercher un fichier…</Bouton>
       </div>
       <p className="aide">Sur un nouvel ordinateur : « Chercher un fichier… », puis le fichier le plus récent du dossier « Sauvegarde Soft Gestion ».</p>
       {choisie && <Confirmer titre="Recharger cette sauvegarde ?" bouton="Recharger" danger onNon={() => setChoisie(null)} onOui={() => bureau.restaurer(choisie.chemin)}
         texte={<>
           <p>Les données du logiciel redeviennent celles du <strong>{quand(choisie.date)}</strong>. L'état actuel est d'abord sauvegardé sur cet ordinateur, puis le logiciel redémarre.</p>
+          {choisie.reglages.length > 0 && <dl className="repris">{choisie.reglages.map((r) => (
+            <div key={r.nom}><dt>{r.nom}</dt><dd>{r.valeur || 'Aucun'}{r.actuel && r.actuel !== r.valeur && <span className="erreur">Change. Aujourd'hui : {r.actuel}</span>}</dd></div>
+          ))}</dl>}
           {choisie.essai && !essai && <p className="erreur">Cette sauvegarde vient d'un essai, pas du vrai travail.</p>}
           {essai && !choisie.essai && <p>Vous êtes en mode essai : elle remplace seulement les données de l'essai. Pour reprendre le vrai travail, terminez d'abord l'essai.</p>}
         </>} />}

@@ -1,5 +1,20 @@
 import { execFile } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { createReadStream } from 'node:fs'
 import { join } from 'node:path'
+import { pipeline } from 'node:stream/promises'
+
+/** Compare le fichier à l'empreinte publiée, en base64. Sans empreinte ou sans fichier : faux. */
+export async function installateurIntact(installateur: string, sha512: string): Promise<boolean> {
+  if (!sha512) return false
+  const empreinte = createHash('sha512')
+  try {
+    await pipeline(createReadStream(installateur), empreinte)
+  } catch {
+    return false
+  }
+  return empreinte.digest('base64') === sha512
+}
 
 /**
  * Lance l'installateur avec les droits d'administrateur et attend la réponse à la question de Windows.
