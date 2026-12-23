@@ -48,6 +48,11 @@ jobs:
           if (-not (Test-Path $exe)) { throw "Le logiciel n'est pas dans Program Files" }
           if (-not (Test-Path "$env:PUBLIC\Desktop\Soft Gestion.lnk")) { throw 'Le raccourci du bureau manque' }
           "LOGICIEL_INSTALLE=$exe" >> $env:GITHUB_ENV
+          # Le logiciel livré cherche ici. Pendant les tests, il ne trouve rien : une version déjà publiée ne les change pas.
+          $source = "$env:ProgramFiles\Soft Gestion\resources\app-update.yml"
+          $adresse = Get-Content $source -Raw
+          if ($adresse -notmatch 'owner: joepolog40-sys' -or $adresse -notmatch 'repo: soft-gestion(\s|$)') { throw "Mauvaise adresse des mises à jour : $adresse" }
+          "provider: generic`nurl: http://127.0.0.1:9`nupdaterCacheDirName: soft-gestion-updater`n" | Set-Content $source -NoNewline
       - name: Tester le programme installé
         run: npx playwright test --trace off
       - name: Se mettre à jour comme sur un vrai poste

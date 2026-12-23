@@ -3,8 +3,9 @@ name: Vérifier une version publiée
 
 on:
   workflow_dispatch:
-    inputs:
-      version: { description: "Dernière version publiée (ex. 1.0.1)", type: string, required: true }
+  # Quand cet essai change, il se vérifie sur la dernière version publiée.
+  pull_request:
+    paths: [.github/workflows/verifier-publication.yml, tests/maj/**]
   workflow_call:
     inputs:
       version: { type: string, required: true }
@@ -32,5 +33,11 @@ jobs:
       - name: Se mettre à jour depuis GitHub
         env:
           DEPUIS_GITHUB: '1'
-          VERSION_SUIVANTE: ${{ inputs.version }}
-        run: npx playwright test -c playwright.maj.config.ts --trace off
+          GH_TOKEN: ${{ github.token }}
+          VERSION_VOULUE: ${{ inputs.version }}
+        shell: bash
+        run: |
+          export VERSION_SUIVANTE="${VERSION_VOULUE:-$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName | sed 's/^v//')}"
+          echo "Version attendue : $VERSION_SUIVANTE"
+          [ -n "$VERSION_SUIVANTE" ]
+          npx playwright test -c playwright.maj.config.ts --trace off

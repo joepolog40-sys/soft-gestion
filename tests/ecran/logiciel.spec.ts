@@ -301,10 +301,10 @@ test('modifier une heure met à jour le brouillon ouvert', async ({ l }) => {
 test('une nouvelle version est annoncée sans interrompre le travail', async ({ l }) => {
   const { page, appli } = l
   await menu(page, 'Réglages')
-  // La recherche est finie avant de simuler une version : le logiciel installé, lui, cherche vraiment.
+  // La recherche est finie avant de simuler une version. Sur GitHub, l'adresse des mises à jour du logiciel installé ne répond pas.
   await page.getByRole('button', { name: 'Chercher une mise à jour' }).click()
   await expect(page.getByText(process.env.LOGICIEL_INSTALLE
-    ? /La recherche n’a pas abouti|Aucune nouvelle version/
+    ? /La recherche n’a pas abouti/
     : /actives que dans le logiciel installé/)).toBeVisible({ timeout: 60_000 })
   await appli.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.send('etat-mise-a-jour', { phase: 'prete', version: '9.9.9' }))
   await expect(page.getByText('La version 9.9.9 est prête.')).toBeVisible()
