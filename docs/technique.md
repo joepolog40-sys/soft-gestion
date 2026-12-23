@@ -1,0 +1,108 @@
+# Fonctionnement du code
+
+À lire avant de modifier le logiciel. Le code et la base sont en français, comme l'interface.
+
+## Organisation
+
+| Dossier | Contenu |
+|---|---|
+| `src/commun` | Types et calculs purs, partagés par l'interface et la base : argent, durées, dates, totaux |
+| `src/noyau` | Données et règles : SQLite, heures, pièces, PDF, Excel de secours, sauvegardes. Sans Electron, donc testable seul |
+| `src/bureau` | Programme Windows : fenêtre, dossiers, e-mail, fermeture |
+| `src/ecran` | Interface React. Elle ne lit et n'écrit que par `api.ts` |
+| `tests` | Calculs, pièces, PDF et données. `tests/ecran` pilote le vrai logiciel |
+
+Une nouvelle fonction s'ajoute dans `src/noyau`, puis dans `src/noyau/api.ts` : `lecture` si elle ne change rien, `ecriture` sinon. L'interface la voit aussitôt, avec ses types. Après une `ecriture`, les écrans se relisent et l'Excel de secours est mis à jour.
+
+## Règles à ne pas casser
+
+- Montants en centimes entiers, quantités et heures en millièmes entiers. Jamais de calcul en nombres à virgule.
+- Dates en texte `AAAA-MM-JJ`, en heure locale.
+- Le total d'une pièce est toujours la somme des lignes affichées : `calculerTotaux` est le seul calcul.
+- Une pièce s'identifie par numéro, type, rang et version. `DA1`, `DA2` et `FF` d'un projet partagent le numéro.
+- Une pièce émise ne change plus : montant, date, heures jointes et PDF. Une correction est une nouvelle version, ou un avoir.
+- Une DA compte les heures qu'aucune autre pièce ne compte. Une FF compte toutes les heures du projet, puis déduit les DA réellement émises à leur montant figé. Des heures ajoutées ou changées après une DA arrivent donc toujours sur la FF.
+- Un devis émis ne change plus : une correction est une nouvelle version, qui remplace l'ancienne à son émission. L'accord du client fige le montant accepté.
+- Un devis accepté au forfait est repris ligne par ligne sur la FF, puis compte comme facturé dès qu'une FF émise contient une de ses lignes (`lignes.devis_id`). Rabais et arrondi du devis deviennent des lignes : la somme reprise vaut exactement le montant accepté.
+- Les heures NC sont notées et montrées, jamais facturées ni soustraites.
+- Aucun fichier existant n'est écrasé dans les dossiers de l'entreprise.
+- La structure des données peut changer, mais toute ancienne sauvegarde doit se recharger, complète et juste (voir « Anciennes sauvegardes »).
+
+## Dossiers de l'entreprise
+
+`src/noyau/dossiers.ts` propose et crée les dossiers, à partir du dossier racine choisi dans les réglages (vide : rien n'est créé). Un dossier déjà là est repris tel quel, retrouvé par son nom ou par le numéro du projet, et ne reçoit pas de sous-dossiers.
+
+| Projet | Dossier |
+|---|---|
+| Technique ou autre | `01_<Entreprise>\<numéro client - lieu - objet>`, avec les sous-dossiers des réglages |
+| Menuiserie | `01_Particuliers\<client>` |
+| Certificat | `00_CECB\<numéro>` ; ses factures dans `00_CECB\F..` |
+
+Le chemin d'un projet est gardé dans `projets.dossier`. Renommer un client ou un projet ne renomme aucun dossier.
+
+## Devis
+
+- `src/commun/devis.ts` fait tous les calculs. Un titre porte `choix` (compris, option, variante), valable pour les lignes qui le suivent jusqu'au titre suivant. Les options restent hors du total. Avec des variantes, chacune a son total, et la liste montre la moins chère.
+- Accepter un devis (`accepterDevis`) crée le projet ou complète un projet existant, et prépare la DA si un acompte à la commande est prévu. `forfait` : facturé au prix du devis. `heures` : devis indicatif, seules les heures réelles sont facturées.
+- Le prix convenu d'un projet (`convenuCents`) est la somme des devis acceptés au forfait et de `projets.montant_prevu`, saisi à la main pour un accord sans devis dans le logiciel.
+- Le PDF est gardé dans `devis\<année>`, avec une copie dans `01_Offres` du projet, ou dans `Devis` chez un particulier.
+
+## Dépenses et fin d'année
+
+- `depenses.paye_le` vide : pas encore payée. Au 31 décembre, ce qui n'est pas payé à cette date est une dette.
+- `src/noyau/bilan.ts` calcule tout à partir des données actuelles, sur les dates des factures (`pieces.date`) et des paiements. Rien n'est figé : seuls le stock, les travaux en cours corrigés, la part privée et les remarques sont gardés (`bilans`).
+- Travaux en cours : une estimation d'après les heures, par projet non archivé.
+- Les exports vont dans `Bilans`, à côté de l'Excel de secours, sans remplacer un ancien.
+
+## Données
+
+Tout est dans `%APPDATA%\Soft Gestion\donnees` : `gestion.sqlite`, `factures\<année>` et `devis\<année>` pour les PDF émis et `sauvegardes`. Une mise à jour ou une désinstallation n'y touche pas.
+
+### Sauvegardes
+
+`src/noyau/sauvegarde.ts`. À l'ouverture, à la fermeture, toutes les deux heures et à chaque nouveau jour : une copie vérifiée de la base dans `sauvegardes`, puis la même, avec les PDF, dans `Sauvegarde Soft Gestion` du dossier choisi dans les réglages. L'essai utilise `Sauvegarde Soft Gestion (essai)`. On garde 30 jours et la première copie de chaque mois.
+
+- Une sauvegarde du jour que ce logiciel n'a pas écrite lui-même (autre ordinateur, avant une restauration) est mise de côté, jamais remplacée. `etat-sauvegarde.json` garde son empreinte et la date du dernier succès ou échec.
+- « Réussie » veut dire écrite dans le dossier. Le logiciel ne sait pas si kDrive l'a déjà envoyée en ligne.
+- `restaurer` travaille sur une copie : contrôle, migrations, PDF, puis remplacement. En cas d'échec, les données en place n'ont pas bougé.
+
+### Anciennes sauvegardes
+
+`tests/structures` contient, pour chaque version de la structure, une base inventée produite par le code de l'époque (`v3.sql`) et tout ce que le logiciel en montrait (`v3.attendu.json`). `tests/anciennes.test.ts` recharge chacune d'elles à chaque modification et compare chaque fiche et chaque total.
+
+Pour changer la structure :
+
+1. Ajouter une entrée à la fin de `MIGRATIONS`, qui garde ou convertit toutes les données existantes.
+2. Compléter `remplir` et `relever` dans `tests/figer.ts` pour les nouvelles tables.
+3. Lancer une fois `npm run figer-structure` et ajouter les deux fichiers créés.
+
+Si un test échoue, corriger la migration. Les fichiers déjà dans `tests/structures` ne changent jamais ; seule la lecture `relever` s'adapte à une nouvelle structure. Pour vérifier une vraie sauvegarde, sur sa machine et jamais dans GitHub : `SAUVEGARDE=<fichier> npx vitest run tests/anciennes.test.ts`.
+
+**Mode essai** (`src/noyau/essai.ts`) : actif au premier démarrage, jusqu'à « Terminer l'essai » dans les réglages. Le choix est dans `%APPDATA%\Soft Gestion\mode.json`. Pendant l'essai, la base, les PDF, les dossiers créés et l'Excel de secours sont tous dans `test` sur le Bureau. La base de l'essai part d'une copie de la vraie, qui ne change pas. `ctx.essai` porte ce dossier : `lireReglages` y fixe alors `dossiers`, et `dossierEcriture` y remplace le vrai dossier d'un projet repris. Tout nouveau code qui écrit un fichier doit passer par eux.
+
+La structure est dans `src/noyau/migrations.ts`. Une version publiée ne se modifie plus : pour changer la structure, ajouter une entrée à la fin de `MIGRATIONS`. Une copie de la base est faite avant chaque changement de structure.
+
+## Reprise de données existantes
+
+Réglages, « Charger des données existantes… » lit un fichier JSON préparé à l'avance. Ses types, commentés, sont `FichierReprise` dans `src/noyau/reprise.ts`. Le fichier contient des données réelles : jamais dans ce dépôt.
+
+- Chaque élément a une `cle` unique et stable. Au rechargement, une clé déjà connue est laissée telle quelle, même si l'élément a été corrigé dans le logiciel. Pour reprendre à nouveau un élément, il faut d'abord le supprimer.
+- Tout est chargé, ou rien. Un total différent de la somme des lignes, une clé inconnue, une date fausse ou un PDF abîmé arrête tout.
+- Les factures et devis sont repris comme déjà émis, avec le montant du document d'origine, même faux. Une ligne imprimée mais jamais comptée devient un `titre`, sans montant.
+- `heures` d'une pièce : les heures qu'elle a déjà facturées. Le reste à facturer du projet en dépend.
+- Un paiement sans date connue a `date: null`.
+- Les PDF sont copiés dans le dossier des données, jamais dans les dossiers du menuisier.
+- Les réglages ne remplissent que ce qui est vide.
+
+## Mises à jour
+
+`src/bureau/misesAJour.ts` suit `electron-updater` : recherche au démarrage puis toutes les quatre heures, téléchargement en arrière-plan, installation seulement après un clic. Avant d'installer, les données sont sauvegardées ; si la sauvegarde échoue, rien n'est installé. `elevation.ts` attend le « Oui » de Windows avant de fermer le logiciel.
+
+Les versions viennent des « Releases » du dépôt public `soft-gestion` (`build.publish` dans `package.json`), publiées par `.github/workflows/publier.yml` avec le jeton intégré de GitHub. Il n'y a aucune clé à gérer, ni aucun jeton dans le logiciel. Ce dépôt doit rester public : sinon le logiciel installé ne pourrait plus lire ses mises à jour. Ne jamais changer `appId`, `productName` ni le nom du dépôt après la première installation : le logiciel installé ne trouverait plus ses mises à jour ou ses données.
+
+GitHub teste une vraie mise à jour sous Windows (`tests/maj`). La question de Windows n'y apparaît pas : à essayer sur un vrai PC.
+
+## Prévu pour la suite
+
+- **Reprise des anciens dossiers :** voir « Reprise de données existantes ». Les tables `clients`, `projets`, `heures`, `devis`, `pieces` et `paiements` ont `source` (fichier d'origine) et `cle_import` (identifiant stable, unique). Les anciennes factures peuvent garder des numéros en double.
+- **TVA :** aucune aujourd'hui, seulement la mention réglable. Un taux par ligne demandera une nouvelle migration et une ligne de plus dans `calculerTotaux`.

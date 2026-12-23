@@ -1,0 +1,264 @@
+CREATE TABLE reglages (
+  cle TEXT PRIMARY KEY,
+  valeur TEXT NOT NULL
+) STRICT;
+INSERT INTO reglages (cle, valeur) VALUES ('entreprise', '{"nom":"Alex Exemple","rue":"Rue du Rabot","numeroRue":"7","npa":"1000","localite":"Lausanne","pays":"CH","telephone":"021 000 00 00","email":"alex@exemple.ch","ide":""}');
+INSERT INTO reglages (cle, valeur) VALUES ('banque', '{"nom":"Alex Exemple et Sam Modèle","rue":"Rue du Rabot","numeroRue":"7","npa":"1000","localite":"Lausanne","pays":"CH","iban":"CH93 0076 2011 6238 5295 7"}');
+INSERT INTO reglages (cle, valeur) VALUES ('logo', '""');
+INSERT INTO reglages (cle, valeur) VALUES ('facturation', '{"premierNumero":40,"delaiJours":30,"tarifHoraire":10000,"tarifDeplacement":4000,"uniteHeures":"hr","uniteDeplacement":"bloc","libelleHeures":"Prestation technique","libelleDeplacement":"Déplacement","arrondi":"5ct","mentionTva":"montant non soumis à la TVA","phraseFin":"En vous remerciant pour votre confiance","joindreHeures":true,"montrerNc":true}');
+INSERT INTO reglages (cle, valeur) VALUES ('etapes', '["Validation plans","Production","Fin de pose","Facturation"]');
+INSERT INTO reglages (cle, valeur) VALUES ('dossiers', '{"comptabilite":"","excel":"","sauvegarde":""}');
+
+CREATE TABLE clients (
+  id INTEGER PRIMARY KEY,
+  nom TEXT NOT NULL CHECK (nom <> ''),
+  code TEXT NOT NULL DEFAULT '',
+  rue TEXT NOT NULL DEFAULT '',
+  numero_rue TEXT NOT NULL DEFAULT '',
+  npa TEXT NOT NULL DEFAULT '',
+  localite TEXT NOT NULL DEFAULT '',
+  pays TEXT NOT NULL DEFAULT 'CH',
+  email TEXT NOT NULL DEFAULT '',
+  telephone TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '',
+  delai_jours INTEGER,
+  archive INTEGER NOT NULL DEFAULT 0,
+  source TEXT,
+  cle_import TEXT UNIQUE
+) STRICT;
+INSERT INTO clients (id, nom, code, rue, numero_rue, npa, localite, pays, email, telephone, notes, delai_jours, archive, source, cle_import) VALUES (1, 'Menuiserie Inventée SA', 'INV', 'Chemin des Copeaux', '12b', '1700', 'Fribourg', 'CH', 'atelier@exemple.ch', '026 000 00 00', 'Livrer « derrière »', 10, 0, NULL, NULL);
+INSERT INTO clients (id, nom, code, rue, numero_rue, npa, localite, pays, email, telephone, notes, delai_jours, archive, source, cle_import) VALUES (2, 'Jeanne Fictive & l''Atelier', '', 'Chemin des Copeaux', '12b', '1700', 'Fribourg', 'CH', '', '', '', NULL, 1, NULL, NULL);
+INSERT INTO clients (id, nom, code, rue, numero_rue, npa, localite, pays, email, telephone, notes, delai_jours, archive, source, cle_import) VALUES (3, 'Ancien Client Fictif', '', '', '', '', '', 'CH', '', '', '', NULL, 0, 'Exemple.xlsx', 'c1');
+
+CREATE TABLE projets (
+  id INTEGER PRIMARY KEY,
+  client_id INTEGER NOT NULL REFERENCES clients(id),
+  numero TEXT NOT NULL DEFAULT '',
+  client_final TEXT NOT NULL DEFAULT '',
+  lieu TEXT NOT NULL DEFAULT '',
+  objet TEXT NOT NULL DEFAULT '',
+  reference TEXT NOT NULL DEFAULT '',
+  type TEXT NOT NULL CHECK (type IN ('technique', 'menuiserie', 'cecb', 'autre')),
+  mode TEXT NOT NULL CHECK (mode IN ('heures', 'forfait')),
+  tarif_horaire INTEGER NOT NULL,
+  tarif_deplacement INTEGER NOT NULL,
+  montant_prevu INTEGER,
+  dossier TEXT NOT NULL DEFAULT '',
+  notes TEXT NOT NULL DEFAULT '',
+  archive INTEGER NOT NULL DEFAULT 0,
+  source TEXT,
+  cle_import TEXT UNIQUE
+) STRICT;
+INSERT INTO projets (id, client_id, numero, client_final, lieu, objet, reference, type, mode, tarif_horaire, tarif_deplacement, montant_prevu, dossier, notes, archive, source, cle_import) VALUES (1, 1, '12345', 'Famille Dupont-Test', 'Bulle', 'Cuisine', 'INV - A - 12345 - AC', 'technique', 'heures', 10000, 4000, NULL, '', '', 0, NULL, NULL);
+INSERT INTO projets (id, client_id, numero, client_final, lieu, objet, reference, type, mode, tarif_horaire, tarif_deplacement, montant_prevu, dossier, notes, archive, source, cle_import) VALUES (2, 2, '', '', 'Bulle', 'Bibliothèque', 'INV - A - 12345 - AC', 'menuiserie', 'forfait', 10000, 4000, 480050, '', 'Chêne', 0, NULL, NULL);
+
+CREATE TABLE etapes (
+  id INTEGER PRIMARY KEY,
+  projet_id INTEGER NOT NULL REFERENCES projets(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  nom TEXT NOT NULL CHECK (nom <> '')
+) STRICT;
+INSERT INTO etapes (id, projet_id, position, nom) VALUES (1, 1, 0, 'Validation plans');
+INSERT INTO etapes (id, projet_id, position, nom) VALUES (2, 1, 1, 'Production');
+INSERT INTO etapes (id, projet_id, position, nom) VALUES (3, 1, 2, 'Fin de pose');
+INSERT INTO etapes (id, projet_id, position, nom) VALUES (4, 1, 3, 'Facturation');
+INSERT INTO etapes (id, projet_id, position, nom) VALUES (5, 2, 0, 'Validation plans');
+INSERT INTO etapes (id, projet_id, position, nom) VALUES (6, 2, 1, 'Production');
+INSERT INTO etapes (id, projet_id, position, nom) VALUES (7, 2, 2, 'Fin de pose');
+INSERT INTO etapes (id, projet_id, position, nom) VALUES (8, 2, 3, 'Facturation');
+
+CREATE TABLE heures (
+  id INTEGER PRIMARY KEY,
+  date TEXT NOT NULL,
+  projet_id INTEGER REFERENCES projets(id),
+  etape_id INTEGER REFERENCES etapes(id),
+  description TEXT NOT NULL DEFAULT '',
+  plages TEXT NOT NULL DEFAULT '',
+  heures_c INTEGER NOT NULL DEFAULT 0 CHECK (heures_c >= 0),
+  heures_nc INTEGER NOT NULL DEFAULT 0 CHECK (heures_nc >= 0),
+  trajet TEXT NOT NULL DEFAULT '',
+  deplacement INTEGER NOT NULL DEFAULT 0 CHECK (deplacement >= 0),
+  source TEXT,
+  cle_import TEXT UNIQUE
+) STRICT;
+INSERT INTO heures (id, date, projet_id, etape_id, description, plages, heures_c, heures_nc, trajet, deplacement, source, cle_import) VALUES (1, '2026-11-02', 1, 1, 'Travail', '6-7/930-12', 3500, 500, 'Atelier - Bulle', 500, NULL, NULL);
+INSERT INTO heures (id, date, projet_id, etape_id, description, plages, heures_c, heures_nc, trajet, deplacement, source, cle_import) VALUES (2, '2026-11-03', 1, 2, 'Travail', '', 8000, 0, '', 0, NULL, NULL);
+INSERT INTO heures (id, date, projet_id, etape_id, description, plages, heures_c, heures_nc, trajet, deplacement, source, cle_import) VALUES (3, '2026-11-02', NULL, NULL, 'Comptabilité', '', 0, 1250, '', 0, NULL, NULL);
+INSERT INTO heures (id, date, projet_id, etape_id, description, plages, heures_c, heures_nc, trajet, deplacement, source, cle_import) VALUES (4, '2026-11-10', 1, 3, 'Travail', '', 2250, 0, '', 0, NULL, NULL);
+INSERT INTO heures (id, date, projet_id, etape_id, description, plages, heures_c, heures_nc, trajet, deplacement, source, cle_import) VALUES (5, '2026-12-15', 1, NULL, 'Retouche après facture', '', 1000, 0, '', 0, NULL, NULL);
+
+CREATE TABLE pieces (
+  id INTEGER PRIMARY KEY,
+  numero TEXT NOT NULL,
+  type TEXT NOT NULL CHECK (type IN ('DA', 'FF', 'AV')),
+  rang INTEGER NOT NULL DEFAULT 1,
+  version INTEGER NOT NULL DEFAULT 1,
+  client_id INTEGER NOT NULL REFERENCES clients(id),
+  projet_id INTEGER REFERENCES projets(id),
+  statut TEXT NOT NULL CHECK (statut IN ('brouillon', 'emise', 'remplacee')),
+  date TEXT,
+  delai_jours INTEGER NOT NULL,
+  echeance TEXT,
+  reference TEXT NOT NULL DEFAULT '',
+  objet TEXT NOT NULL DEFAULT '',
+  texte TEXT NOT NULL DEFAULT '',
+  phrase_fin TEXT NOT NULL DEFAULT '',
+  rabais_type TEXT NOT NULL DEFAULT 'aucun' CHECK (rabais_type IN ('aucun', 'pourcent', 'montant')),
+  rabais_valeur INTEGER NOT NULL DEFAULT 0,
+  rabais_libelle TEXT NOT NULL DEFAULT 'Rabais',
+  arrondi TEXT NOT NULL CHECK (arrondi IN ('aucun', '5ct', '1fr')),
+  joindre_heures INTEGER NOT NULL DEFAULT 0,
+  montrer_nc INTEGER NOT NULL DEFAULT 1,
+  base_heures INTEGER NOT NULL DEFAULT 0,
+  -- Étapes couvertes par une DA, en JSON ; null = toutes. La valeur null dans la liste = sans étape.
+  etapes_choisies TEXT,
+  -- Pièce remplacée par cette version, ou pièce créditée par cet avoir.
+  corrige_id INTEGER REFERENCES pieces(id),
+  -- Figés à l'émission.
+  total_cents INTEGER,
+  contenu TEXT,
+  emise_le TEXT,
+  pdf_fichier TEXT,
+  pdf_sha256 TEXT,
+  source TEXT,
+  cle_import TEXT UNIQUE,
+  CHECK (statut = 'brouillon' OR (date IS NOT NULL AND total_cents IS NOT NULL))
+) STRICT;
+INSERT INTO pieces (id, numero, type, rang, version, client_id, projet_id, statut, date, delai_jours, echeance, reference, objet, texte, phrase_fin, rabais_type, rabais_valeur, rabais_libelle, arrondi, joindre_heures, montrer_nc, base_heures, etapes_choisies, corrige_id, total_cents, contenu, emise_le, pdf_fichier, pdf_sha256, source, cle_import) VALUES (1, '40', 'DA', 1, 1, 1, 1, 'emise', '2026-12-23', 10, '2027-01-02', 'INV - A - 12345 - AC', 'Famille Dupont-Test - Bulle - Cuisine', '', 'En vous remerciant pour votre confiance', 'aucun', 0, 'Rabais', '5ct', 1, 1, 1, '[1]', NULL, 37000, '{"brouillon":false,"nom":"F40 DA1","numero":"40","type":"DA","rang":1,"version":1,"horsProjet":false,"emetteur":{"nom":"Alex Exemple","rue":"Rue du Rabot","numeroRue":"7","npa":"1000","localite":"Lausanne","pays":"CH","telephone":"021 000 00 00","email":"alex@exemple.ch","ide":""},"banque":{"nom":"Alex Exemple et Sam Modèle","rue":"Rue du Rabot","numeroRue":"7","npa":"1000","localite":"Lausanne","pays":"CH","iban":"CH93 0076 2011 6238 5295 7"},"destinataire":{"nom":"Menuiserie Inventée SA","rue":"Chemin des Copeaux","numeroRue":"12b","npa":"1700","localite":"Fribourg","pays":"CH"},"date":"2026-12-23","delaiJours":10,"echeance":"2027-01-02","reference":"INV - A - 12345 - AC","objet":"Famille Dupont-Test - Bulle - Cuisine","texte":"","phraseFin":"En vous remerciant pour votre confiance","mentionTva":"montant non soumis à la TVA","lignes":[{"type":"titre","acompte":false,"description":"Etape 1  ...> Validation plans","unite":"","quantite":0,"prix":0,"total":0},{"type":"ligne","acompte":false,"description":"Prestation technique","unite":"hr","quantite":3500,"prix":10000,"total":35000},{"type":"ligne","acompte":false,"description":"Déplacement","unite":"bloc","quantite":500,"prix":4000,"total":2000}],"rabaisLibelle":"Rabais","totaux":{"sousTotal":37000,"rabais":0,"travaux":37000,"acomptes":0,"arrondi":0,"total":37000},"acomptesPrecedents":[],"avoirSur":null,"messageQr":"F40 DA1 - INV - A - 12345 - AC","decompte":{"chantier":"12345 Famille Dupont-Test - Bulle - Cuisine","reference":"INV - A - 12345 - AC","tarifHoraire":10000,"tarifDeplacement":4000,"montrerNc":true,"etapes":[{"titre":"Etape 1  ...> Validation plans","lignes":[{"date":"2026-11-02","description":"Travail","heuresC":3500,"heuresNc":500,"trajet":"Atelier - Bulle","deplacement":500}]},{"titre":"Etape 2  ...> Production","lignes":[{"date":"2026-11-03","description":"Travail","heuresC":8000,"heuresNc":0,"trajet":"","deplacement":0}]},{"titre":"Etape 3  ...> Fin de pose","lignes":[]},{"titre":"Etape 4  ...> Facturation","lignes":[]}]}}', '2026-12-23T15:05:57.475Z', 'factures/2026/F40_INV_DA1_12345_Famille Dupont-Test.pdf', '42a32119e254e88bc90a55d6962a25b49d69743e0b9e523ecdaa36560ea188f2', NULL, NULL);
+INSERT INTO pieces (id, numero, type, rang, version, client_id, projet_id, statut, date, delai_jours, echeance, reference, objet, texte, phrase_fin, rabais_type, rabais_valeur, rabais_libelle, arrondi, joindre_heures, montrer_nc, base_heures, etapes_choisies, corrige_id, total_cents, contenu, emise_le, pdf_fichier, pdf_sha256, source, cle_import) VALUES (2, '40', 'FF', 1, 1, 1, 1, 'remplacee', '2026-12-23', 10, '2027-01-02', 'INV - A - 12345 - AC', 'Famille Dupont-Test - Bulle - Cuisine', '', 'En vous remerciant pour votre confiance', 'aucun', 0, 'Rabais', '5ct', 1, 1, 1, NULL, NULL, 102500, '{"brouillon":false,"nom":"F40 FF","numero":"40","type":"FF","rang":1,"version":1,"horsProjet":false,"emetteur":{"nom":"Alex Exemple","rue":"Rue du Rabot","numeroRue":"7","npa":"1000","localite":"Lausanne","pays":"CH","telephone":"021 000 00 00","email":"alex@exemple.ch","ide":""},"banque":{"nom":"Alex Exemple et Sam Modèle","rue":"Rue du Rabot","numeroRue":"7","npa":"1000","localite":"Lausanne","pays":"CH","iban":"CH93 0076 2011 6238 5295 7"},"destinataire":{"nom":"Menuiserie Inventée SA","rue":"Chemin des Copeaux","numeroRue":"12b","npa":"1700","localite":"Fribourg","pays":"CH"},"date":"2026-12-23","delaiJours":10,"echeance":"2027-01-02","reference":"INV - A - 12345 - AC","objet":"Famille Dupont-Test - Bulle - Cuisine","texte":"","phraseFin":"En vous remerciant pour votre confiance","mentionTva":"montant non soumis à la TVA","lignes":[{"type":"titre","acompte":false,"description":"Etape 1  ...> Validation plans","unite":"","quantite":0,"prix":0,"total":0},{"type":"ligne","acompte":false,"description":"Prestation technique","unite":"hr","quantite":3500,"prix":10000,"total":35000},{"type":"ligne","acompte":false,"description":"Déplacement","unite":"bloc","quantite":500,"prix":4000,"total":2000},{"type":"titre","acompte":false,"description":"Etape 2  ...> Production","unite":"","quantite":0,"prix":0,"total":0},{"type":"ligne","acompte":false,"description":"Prestation technique","unite":"hr","quantite":8000,"prix":10000,"total":80000},{"type":"titre","acompte":false,"description":"Etape 3  ...> Fin de pose","unite":"","quantite":0,"prix":0,"total":0},{"type":"ligne","acompte":false,"description":"Prestation technique","unite":"hr","quantite":2250,"prix":10000,"total":22500},{"type":"titre","acompte":false,"description":"Etape 4  ...> Facturation","unite":"","quantite":0,"prix":0,"total":0},{"type":"ligne","acompte":false,"description":"Prestation technique","unite":"hr","quantite":0,"prix":10000,"total":0},{"type":"ligne","acompte":true,"description":"Moins: Demande d''acompte n°1 (DA1)","unite":"","quantite":1000,"prix":-37000,"total":-37000}],"rabaisLibelle":"Rabais","totaux":{"sousTotal":139500,"rabais":0,"travaux":139500,"acomptes":-37000,"arrondi":0,"total":102500},"acomptesPrecedents":[],"avoirSur":null,"messageQr":"F40 FF - INV - A - 12345 - AC","decompte":{"chantier":"12345 Famille Dupont-Test - Bulle - Cuisine","reference":"INV - A - 12345 - AC","tarifHoraire":10000,"tarifDeplacement":4000,"montrerNc":true,"etapes":[{"titre":"Etape 1  ...> Validation plans","lignes":[{"date":"2026-11-02","description":"Travail","heuresC":3500,"heuresNc":500,"trajet":"Atelier - Bulle","deplacement":500}]},{"titre":"Etape 2  ...> Production","lignes":[{"date":"2026-11-03","description":"Travail","heuresC":8000,"heuresNc":0,"trajet":"","deplacement":0}]},{"titre":"Etape 3  ...> Fin de pose","lignes":[{"date":"2026-11-10","description":"Travail","heuresC":2250,"heuresNc":0,"trajet":"","deplacement":0}]},{"titre":"Etape 4  ...> Facturation","lignes":[]}]}}', '2026-12-23T15:05:57.500Z', 'factures/2026/F40_INV_FF_12345_Famille Dupont-Test.pdf', '5059594d3081c0069ca96cd271adf01b3ee0fb1201bc47e47ae9574759ee2ab1', NULL, NULL);
+INSERT INTO pieces (id, numero, type, rang, version, client_id, projet_id, statut, date, delai_jours, echeance, reference, objet, texte, phrase_fin, rabais_type, rabais_valeur, rabais_libelle, arrondi, joindre_heures, montrer_nc, base_heures, etapes_choisies, corrige_id, total_cents, contenu, emise_le, pdf_fichier, pdf_sha256, source, cle_import) VALUES (3, '40', 'FF', 1, 2, 1, 1, 'emise', '2026-12-23', 10, '2027-01-02', 'INV - A - 12345 - AC', 'Famille Dupont-Test - Bulle - Cuisine', '', 'En vous remerciant pour votre confiance', 'aucun', 0, 'Rabais', '5ct', 1, 1, 1, NULL, 2, 102500, '{"brouillon":false,"nom":"F40 FF (version 2)","numero":"40","type":"FF","rang":1,"version":2,"horsProjet":false,"emetteur":{"nom":"Alex Exemple","rue":"Rue du Rabot","numeroRue":"7","npa":"1000","localite":"Lausanne","pays":"CH","telephone":"021 000 00 00","email":"alex@exemple.ch","ide":""},"banque":{"nom":"Alex Exemple et Sam Modèle","rue":"Rue du Rabot","numeroRue":"7","npa":"1000","localite":"Lausanne","pays":"CH","iban":"CH93 0076 2011 6238 5295 7"},"destinataire":{"nom":"Menuiserie Inventée SA","rue":"Chemin des Copeaux","numeroRue":"12b","npa":"1700","localite":"Fribourg","pays":"CH"},"date":"2026-12-23","delaiJours":10,"echeance":"2027-01-02","reference":"INV - A - 12345 - AC","objet":"Famille Dupont-Test - Bulle - Cuisine","texte":"","phraseFin":"En vous remerciant pour votre confiance","mentionTva":"montant non soumis à la TVA","lignes":[{"type":"titre","acompte":false,"description":"Etape 1  ...> Validation plans","unite":"","quantite":0,"prix":0,"total":0},{"type":"ligne","acompte":false,"description":"Prestation technique","unite":"hr","quantite":3500,"prix":10000,"total":35000},{"type":"ligne","acompte":false,"description":"Déplacement","unite":"bloc","quantite":500,"prix":4000,"total":2000},{"type":"titre","acompte":false,"description":"Etape 2  ...> Production","unite":"","quantite":0,"prix":0,"total":0},{"type":"ligne","acompte":false,"description":"Prestation technique","unite":"hr","quantite":8000,"prix":10000,"total":80000},{"type":"titre","acompte":false,"description":"Etape 3  ...> Fin de pose","unite":"","quantite":0,"prix":0,"total":0},{"type":"ligne","acompte":false,"description":"Prestation technique","unite":"hr","quantite":2250,"prix":10000,"total":22500},{"type":"titre","acompte":false,"description":"Etape 4  ...> Facturation","unite":"","quantite":0,"prix":0,"total":0},{"type":"ligne","acompte":false,"description":"Prestation technique","unite":"hr","quantite":0,"prix":10000,"total":0},{"type":"ligne","acompte":true,"description":"Moins: Demande d''acompte n°1 (DA1)","unite":"","quantite":1000,"prix":-37000,"total":-37000}],"rabaisLibelle":"Rabais","totaux":{"sousTotal":139500,"rabais":0,"travaux":139500,"acomptes":-37000,"arrondi":0,"total":102500},"acomptesPrecedents":[],"avoirSur":null,"messageQr":"F40 FF (version 2) - INV - A - 12345 - AC","decompte":{"chantier":"12345 Famille Dupont-Test - Bulle - Cuisine","reference":"INV - A - 12345 - AC","tarifHoraire":10000,"tarifDeplacement":4000,"montrerNc":true,"etapes":[{"titre":"Etape 1  ...> Validation plans","lignes":[{"date":"2026-11-02","description":"Travail","heuresC":3500,"heuresNc":500,"trajet":"Atelier - Bulle","deplacement":500}]},{"titre":"Etape 2  ...> Production","lignes":[{"date":"2026-11-03","description":"Travail","heuresC":8000,"heuresNc":0,"trajet":"","deplacement":0}]},{"titre":"Etape 3  ...> Fin de pose","lignes":[{"date":"2026-11-10","description":"Travail","heuresC":2250,"heuresNc":0,"trajet":"","deplacement":0}]},{"titre":"Etape 4  ...> Facturation","lignes":[]}]}}', '2026-12-23T15:05:57.519Z', 'factures/2026/F40_INV_FF_12345_Famille Dupont-Test_v2.pdf', 'f502e61cbc11b8dec7f2891e876351564aa201fba3bb09adf662d61036886dc3', NULL, NULL);
+INSERT INTO pieces (id, numero, type, rang, version, client_id, projet_id, statut, date, delai_jours, echeance, reference, objet, texte, phrase_fin, rabais_type, rabais_valeur, rabais_libelle, arrondi, joindre_heures, montrer_nc, base_heures, etapes_choisies, corrige_id, total_cents, contenu, emise_le, pdf_fichier, pdf_sha256, source, cle_import) VALUES (4, '40', 'AV', 1, 1, 1, 1, 'emise', '2026-12-23', 0, '2026-12-23', 'INV - A - 12345 - AC', 'Famille Dupont-Test - Bulle - Cuisine', '', '', 'aucun', 0, 'Rabais', 'aucun', 0, 1, 0, NULL, 3, 102500, '{"brouillon":false,"nom":"F40 AV1","numero":"40","type":"AV","rang":1,"version":1,"horsProjet":false,"emetteur":{"nom":"Alex Exemple","rue":"Rue du Rabot","numeroRue":"7","npa":"1000","localite":"Lausanne","pays":"CH","telephone":"021 000 00 00","email":"alex@exemple.ch","ide":""},"banque":{"nom":"Alex Exemple et Sam Modèle","rue":"Rue du Rabot","numeroRue":"7","npa":"1000","localite":"Lausanne","pays":"CH","iban":"CH93 0076 2011 6238 5295 7"},"destinataire":{"nom":"Menuiserie Inventée SA","rue":"Chemin des Copeaux","numeroRue":"12b","npa":"1700","localite":"Fribourg","pays":"CH"},"date":"2026-12-23","delaiJours":0,"echeance":"2026-12-23","reference":"INV - A - 12345 - AC","objet":"Famille Dupont-Test - Bulle - Cuisine","texte":"","phraseFin":"","mentionTva":"montant non soumis à la TVA","lignes":[{"type":"ligne","acompte":false,"description":"Avoir sur F40 FF (version 2) du 23.12.2026","unite":"forfait","quantite":1000,"prix":102500,"total":102500}],"rabaisLibelle":"Rabais","totaux":{"sousTotal":102500,"rabais":0,"travaux":102500,"acomptes":0,"arrondi":0,"total":102500},"acomptesPrecedents":[],"avoirSur":"F40 FF (version 2) du 23.12.2026","messageQr":"F40 AV1 - INV - A - 12345 - AC","decompte":null}', '2026-12-23T15:05:57.524Z', 'factures/2026/F40_INV_AV1_12345_Famille Dupont-Test.pdf', 'bbf611700b4149aef9c02c214f07129446155274a1214a03e3cc587cb26e3c6e', NULL, NULL);
+INSERT INTO pieces (id, numero, type, rang, version, client_id, projet_id, statut, date, delai_jours, echeance, reference, objet, texte, phrase_fin, rabais_type, rabais_valeur, rabais_libelle, arrondi, joindre_heures, montrer_nc, base_heures, etapes_choisies, corrige_id, total_cents, contenu, emise_le, pdf_fichier, pdf_sha256, source, cle_import) VALUES (5, '41', 'DA', 1, 1, 2, 2, 'brouillon', NULL, 30, NULL, 'INV - A - 12345 - AC', 'Bulle - Bibliothèque', '', 'En vous remerciant pour votre confiance', 'aucun', 0, 'Rabais', '5ct', 0, 1, 0, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL);
+INSERT INTO pieces (id, numero, type, rang, version, client_id, projet_id, statut, date, delai_jours, echeance, reference, objet, texte, phrase_fin, rabais_type, rabais_valeur, rabais_libelle, arrondi, joindre_heures, montrer_nc, base_heures, etapes_choisies, corrige_id, total_cents, contenu, emise_le, pdf_fichier, pdf_sha256, source, cle_import) VALUES (6, '40', 'FF', 1, 1, 3, NULL, 'emise', '2025-03-01', 30, '2025-03-31', '', '', '', '', 'aucun', 0, 'Rabais', 'aucun', 0, 1, 0, NULL, NULL, 12345, NULL, NULL, NULL, NULL, 'Exemple.xlsx', 'f1');
+
+CREATE TABLE lignes (
+  id INTEGER PRIMARY KEY,
+  piece_id INTEGER NOT NULL REFERENCES pieces(id) ON DELETE CASCADE,
+  position INTEGER NOT NULL,
+  type TEXT NOT NULL CHECK (type IN ('titre', 'ligne')),
+  description TEXT NOT NULL DEFAULT '',
+  unite TEXT NOT NULL DEFAULT '',
+  quantite INTEGER NOT NULL DEFAULT 0,
+  prix INTEGER NOT NULL DEFAULT 0,
+  origine TEXT NOT NULL CHECK (origine IN ('libre', 'heures', 'deplacement', 'etape', 'acompte')),
+  etape_id INTEGER REFERENCES etapes(id) ON DELETE SET NULL,
+  acompte_id INTEGER REFERENCES pieces(id),
+  modifiee INTEGER NOT NULL DEFAULT 0,
+  quantite_notee INTEGER,
+  CHECK ((origine = 'acompte') = (acompte_id IS NOT NULL))
+) STRICT;
+INSERT INTO lignes (id, piece_id, position, type, description, unite, quantite, prix, origine, etape_id, acompte_id, modifiee, quantite_notee) VALUES (1, 1, 0, 'titre', 'Etape 1  ...> Validation plans', '', 0, 0, 'etape', 1, NULL, 0, NULL);
+INSERT INTO lignes (id, piece_id, position, type, description, unite, quantite, prix, origine, etape_id, acompte_id, modifiee, quantite_notee) VALUES (2, 1, 1, 'ligne', 'Prestation technique', 'hr', 3500, 10000, 'heures', 1, NULL, 0, 3500);
+INSERT INTO lignes (id, piece_id, position, type, description, unite, quantite, prix, origine, etape_id, acompte_id, modifiee, quantite_notee) VALUES (3, 1, 2, 'ligne', 'Déplacement', 'bloc', 500, 4000, 'deplacement', 1, NULL, 0, 500);
+INSERT INTO lignes (id, piece_id, position, type, description, unite, quantite, prix, origine, etape_id, acompte_id, modifiee, quantite_notee) VALUES (4, 2, 0, 'titre', 'Etape 1  ...> Validation plans', '', 0, 0, 'etape', 1, NULL, 0, NULL);
+INSERT INTO lignes (id, piece_id, position, type, description, unite, quantite, prix, origine, etape_id, acompte_id, modifiee, quantite_notee) VALUES (5, 2, 1, 'ligne', 'Prestation technique', 'hr', 3500, 10000, 'heures', 1, NULL, 0, 3500);
+INSERT INTO lignes (id, piece_id, position, type, description, unite, quantite, prix, origine, etape_id, acompte_id, modifiee, quantite_notee) VALUES (6, 2, 2, 'ligne', 'Déplacement', 'bloc', 500, 4000, 'deplacement', 1, NULL, 0, 500);
+INSERT INTO lignes (id, piece_id, position, type, description, unite, quantite, prix, origine, etape_id, acompte_id, modifiee, quantite_notee) VALUES (7, 2, 3, 'titre', 'Etape 2  ...> Production', '', 0, 0, 'etape', 2, NULL, 0, NULL);
+INSERT INTO lignes (id, piece_id, position, type, description, unite, quantite, prix, origine, etape_id, acompte_id, modifiee, quantite_notee) VALUES (8, 2, 4, 'ligne', 'Prestation technique', 'hr', 8000, 10000, 'heures', 2, NULL, 0, 8000);
+INSERT INTO lignes (id, piece_id, position, type, description, unite, quantite, prix, origine, etape_id, acompte_id, modifiee, quantite_notee) VALUES (9, 2, 5, 'titre', 'Etape 3  ...> Fin de pose', '', 0, 0, 'etape', 3, NULL, 0, NULL);
+INSERT INTO lignes (id, piece_id, position, type, description, unite, quantite, prix, origine, etape_id, acompte_id, modifiee, quantite_notee) VALUES (10, 2, 6, 'ligne', 'Prestation technique', 'hr', 2250, 10000, 'heures', 3, NULL, 0, 2250);
+INSERT INTO lignes (id, piece_id, position, type, description, unite, quantite, prix, origine, etape_id, acompte_id, modifiee, quantite_notee) VALUES (11, 2, 7, 'titre', 'Etape 4  ...> Facturation', '', 0, 0, 'etape', 4, NULL, 0, NULL);
+INSERT INTO lignes (id, piece_id, position, type, description, unite, quantite, prix, origine, etape_id, acompte_id, modifiee, quantite_notee) VALUES (12, 2, 8, 'ligne', 'Prestation technique', 'hr', 0, 10000, 'heures', 4, NULL, 0, 0);
+INSERT INTO lignes (id, piece_id, position, type, description, unite, quantite, prix, origine, etape_id, acompte_id, modifiee, quantite_notee) VALUES (13, 2, 9, 'ligne', 'Moins: Demande d''acompte n°1 (DA1)', '', 1000, -37000, 'acompte', NULL, 1, 0, NULL);
+INSERT INTO lignes (id, piece_id, position, type, description, unite, quantite, prix, origine, etape_id, acompte_id, modifiee, quantite_notee) VALUES (14, 3, 0, 'titre', 'Etape 1  ...> Validation plans', '', 0, 0, 'etape', 1, NULL, 0, NULL);
+INSERT INTO lignes (id, piece_id, position, type, description, unite, quantite, prix, origine, etape_id, acompte_id, modifiee, quantite_notee) VALUES (15, 3, 1, 'ligne', 'Prestation technique', 'hr', 3500, 10000, 'heures', 1, NULL, 0, 3500);
+INSERT INTO lignes (id, piece_id, position, type, description, unite, quantite, prix, origine, etape_id, acompte_id, modifiee, quantite_notee) VALUES (16, 3, 2, 'ligne', 'Déplacement', 'bloc', 500, 4000, 'deplacement', 1, NULL, 0, 500);
+INSERT INTO lignes (id, piece_id, position, type, description, unite, quantite, prix, origine, etape_id, acompte_id, modifiee, quantite_notee) VALUES (17, 3, 3, 'titre', 'Etape 2  ...> Production', '', 0, 0, 'etape', 2, NULL, 0, NULL);
+INSERT INTO lignes (id, piece_id, position, type, description, unite, quantite, prix, origine, etape_id, acompte_id, modifiee, quantite_notee) VALUES (18, 3, 4, 'ligne', 'Prestation technique', 'hr', 8000, 10000, 'heures', 2, NULL, 0, 8000);
+INSERT INTO lignes (id, piece_id, position, type, description, unite, quantite, prix, origine, etape_id, acompte_id, modifiee, quantite_notee) VALUES (19, 3, 5, 'titre', 'Etape 3  ...> Fin de pose', '', 0, 0, 'etape', 3, NULL, 0, NULL);
+INSERT INTO lignes (id, piece_id, position, type, description, unite, quantite, prix, origine, etape_id, acompte_id, modifiee, quantite_notee) VALUES (20, 3, 6, 'ligne', 'Prestation technique', 'hr', 2250, 10000, 'heures', 3, NULL, 0, 2250);
+INSERT INTO lignes (id, piece_id, position, type, description, unite, quantite, prix, origine, etape_id, acompte_id, modifiee, quantite_notee) VALUES (21, 3, 7, 'titre', 'Etape 4  ...> Facturation', '', 0, 0, 'etape', 4, NULL, 0, NULL);
+INSERT INTO lignes (id, piece_id, position, type, description, unite, quantite, prix, origine, etape_id, acompte_id, modifiee, quantite_notee) VALUES (22, 3, 8, 'ligne', 'Prestation technique', 'hr', 0, 10000, 'heures', 4, NULL, 0, 0);
+INSERT INTO lignes (id, piece_id, position, type, description, unite, quantite, prix, origine, etape_id, acompte_id, modifiee, quantite_notee) VALUES (23, 3, 9, 'ligne', 'Moins: Demande d''acompte n°1 (DA1)', '', 1000, -37000, 'acompte', NULL, 1, 0, NULL);
+INSERT INTO lignes (id, piece_id, position, type, description, unite, quantite, prix, origine, etape_id, acompte_id, modifiee, quantite_notee) VALUES (24, 4, 0, 'ligne', 'Avoir sur F40 FF (version 2) du 23.12.2026', 'forfait', 1000, 102500, 'libre', NULL, NULL, 0, NULL);
+INSERT INTO lignes (id, piece_id, position, type, description, unite, quantite, prix, origine, etape_id, acompte_id, modifiee, quantite_notee) VALUES (25, 5, 0, 'ligne', 'Acompte', 'forfait', 1000, 150000, 'libre', NULL, NULL, 0, NULL);
+INSERT INTO lignes (id, piece_id, position, type, description, unite, quantite, prix, origine, etape_id, acompte_id, modifiee, quantite_notee) VALUES (26, 6, 0, 'ligne', 'Pose', '', 1000, 12345, 'libre', NULL, NULL, 0, NULL);
+
+CREATE TABLE piece_heures (
+  id INTEGER PRIMARY KEY,
+  piece_id INTEGER NOT NULL REFERENCES pieces(id) ON DELETE CASCADE,
+  heure_id INTEGER REFERENCES heures(id) ON DELETE SET NULL,
+  -- 0 : montrée dans le décompte joint, sans être comptée sur cette pièce.
+  facturee INTEGER NOT NULL,
+  date TEXT NOT NULL,
+  etape_id INTEGER REFERENCES etapes(id) ON DELETE SET NULL,
+  description TEXT NOT NULL,
+  heures_c INTEGER NOT NULL,
+  heures_nc INTEGER NOT NULL,
+  trajet TEXT NOT NULL,
+  deplacement INTEGER NOT NULL
+) STRICT;
+INSERT INTO piece_heures (id, piece_id, heure_id, facturee, date, etape_id, description, heures_c, heures_nc, trajet, deplacement) VALUES (1, 1, 1, 1, '2026-11-02', 1, 'Travail', 3500, 500, 'Atelier - Bulle', 500);
+INSERT INTO piece_heures (id, piece_id, heure_id, facturee, date, etape_id, description, heures_c, heures_nc, trajet, deplacement) VALUES (2, 1, 2, 0, '2026-11-03', 2, 'Travail', 8000, 0, '', 0);
+INSERT INTO piece_heures (id, piece_id, heure_id, facturee, date, etape_id, description, heures_c, heures_nc, trajet, deplacement) VALUES (3, 2, 1, 1, '2026-11-02', 1, 'Travail', 3500, 500, 'Atelier - Bulle', 500);
+INSERT INTO piece_heures (id, piece_id, heure_id, facturee, date, etape_id, description, heures_c, heures_nc, trajet, deplacement) VALUES (4, 2, 2, 1, '2026-11-03', 2, 'Travail', 8000, 0, '', 0);
+INSERT INTO piece_heures (id, piece_id, heure_id, facturee, date, etape_id, description, heures_c, heures_nc, trajet, deplacement) VALUES (5, 2, 4, 1, '2026-11-10', 3, 'Travail', 2250, 0, '', 0);
+INSERT INTO piece_heures (id, piece_id, heure_id, facturee, date, etape_id, description, heures_c, heures_nc, trajet, deplacement) VALUES (6, 3, 1, 1, '2026-11-02', 1, 'Travail', 3500, 500, 'Atelier - Bulle', 500);
+INSERT INTO piece_heures (id, piece_id, heure_id, facturee, date, etape_id, description, heures_c, heures_nc, trajet, deplacement) VALUES (7, 3, 2, 1, '2026-11-03', 2, 'Travail', 8000, 0, '', 0);
+INSERT INTO piece_heures (id, piece_id, heure_id, facturee, date, etape_id, description, heures_c, heures_nc, trajet, deplacement) VALUES (8, 3, 4, 1, '2026-11-10', 3, 'Travail', 2250, 0, '', 0);
+INSERT INTO piece_heures (id, piece_id, heure_id, facturee, date, etape_id, description, heures_c, heures_nc, trajet, deplacement) VALUES (9, 4, 1, 0, '2026-11-02', 1, 'Travail', 3500, 500, 'Atelier - Bulle', 500);
+INSERT INTO piece_heures (id, piece_id, heure_id, facturee, date, etape_id, description, heures_c, heures_nc, trajet, deplacement) VALUES (10, 4, 2, 0, '2026-11-03', 2, 'Travail', 8000, 0, '', 0);
+INSERT INTO piece_heures (id, piece_id, heure_id, facturee, date, etape_id, description, heures_c, heures_nc, trajet, deplacement) VALUES (11, 4, 4, 0, '2026-11-10', 3, 'Travail', 2250, 0, '', 0);
+
+CREATE TABLE paiements (
+  id INTEGER PRIMARY KEY,
+  piece_id INTEGER NOT NULL REFERENCES pieces(id),
+  -- null : ancien paiement repris sans date.
+  date TEXT,
+  montant INTEGER NOT NULL CHECK (montant <> 0),
+  note TEXT NOT NULL DEFAULT '',
+  source TEXT,
+  cle_import TEXT UNIQUE
+) STRICT;
+INSERT INTO paiements (id, piece_id, date, montant, note, source, cle_import) VALUES (1, 1, '2026-12-01', 10000, 'Virement', NULL, NULL);
+INSERT INTO paiements (id, piece_id, date, montant, note, source, cle_import) VALUES (2, 6, NULL, 12345, 'Date inconnue', 'Exemple.xlsx', 'v1');
+
+CREATE TABLE journal (
+  id INTEGER PRIMARY KEY,
+  quand TEXT NOT NULL,
+  objet TEXT NOT NULL,
+  objet_id INTEGER NOT NULL,
+  action TEXT NOT NULL,
+  detail TEXT NOT NULL
+) STRICT;
+INSERT INTO journal (id, quand, objet, objet_id, action, detail) VALUES (1, '2026-12-23T15:05:57.428Z', 'piece', 1, 'créée', '{"numero":"40","type":"DA"}');
+INSERT INTO journal (id, quand, objet, objet_id, action, detail) VALUES (2, '2026-12-23T15:05:57.475Z', 'piece', 1, 'émise', '{"nom":"F40 DA1","total":37000,"date":"2026-12-23"}');
+INSERT INTO journal (id, quand, objet, objet_id, action, detail) VALUES (3, '2026-12-23T15:05:57.476Z', 'paiement', 1, 'enregistré', '{"piece":"F40 DA1","montant":10000,"date":"2026-12-01"}');
+INSERT INTO journal (id, quand, objet, objet_id, action, detail) VALUES (4, '2026-12-23T15:05:57.478Z', 'piece', 2, 'créée', '{"numero":"40","type":"FF"}');
+INSERT INTO journal (id, quand, objet, objet_id, action, detail) VALUES (5, '2026-12-23T15:05:57.500Z', 'piece', 2, 'émise', '{"nom":"F40 FF","total":102500,"date":"2026-12-23"}');
+INSERT INTO journal (id, quand, objet, objet_id, action, detail) VALUES (6, '2026-12-23T15:05:57.502Z', 'piece', 3, 'correction préparée', '{"corrige":"F40 FF"}');
+INSERT INTO journal (id, quand, objet, objet_id, action, detail) VALUES (7, '2026-12-23T15:05:57.519Z', 'piece', 3, 'émise', '{"nom":"F40 FF (version 2)","total":102500,"date":"2026-12-23"}');
+INSERT INTO journal (id, quand, objet, objet_id, action, detail) VALUES (8, '2026-12-23T15:05:57.525Z', 'piece', 4, 'émise', '{"nom":"F40 AV1","total":102500,"date":"2026-12-23"}');
+INSERT INTO journal (id, quand, objet, objet_id, action, detail) VALUES (9, '2026-12-23T15:05:57.526Z', 'piece', 5, 'créée', '{"numero":"41","type":"DA"}');
+
+CREATE INDEX projets_client ON projets(client_id);
+
+CREATE INDEX etapes_projet ON etapes(projet_id, position);
+
+CREATE INDEX heures_date ON heures(date);
+
+CREATE INDEX heures_projet ON heures(projet_id, date);
+
+CREATE UNIQUE INDEX pieces_nom ON pieces(numero, type, rang, version) WHERE cle_import IS NULL;
+
+CREATE INDEX pieces_projet ON pieces(projet_id);
+
+CREATE INDEX pieces_client ON pieces(client_id);
+
+CREATE INDEX pieces_date ON pieces(date);
+
+CREATE INDEX lignes_piece ON lignes(piece_id, position);
+
+CREATE INDEX lignes_acompte ON lignes(acompte_id);
+
+CREATE INDEX piece_heures_piece ON piece_heures(piece_id);
+
+CREATE INDEX piece_heures_heure ON piece_heures(heure_id);
+
+CREATE INDEX paiements_piece ON paiements(piece_id);
+
+CREATE INDEX paiements_date ON paiements(date);
+
+CREATE INDEX journal_objet ON journal(objet, objet_id);
+
+PRAGMA user_version = 1;
