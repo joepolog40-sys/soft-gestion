@@ -13,6 +13,8 @@
   "scripts": {
     "types": "tsc --noEmit",
     "test": "vitest run",
+    "test:electron": "node outils/tester-electron.mjs",
+    "etat": "node outils/etat.mjs",
     "construire": "node outils/construire.mjs",
     "demarrer": "npm run construire && electron .",
     "figer-structure": "node outils/figer.mjs",

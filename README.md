@@ -13,6 +13,8 @@ Le fonctionnement du code est décrit dans [docs/technique.md](docs/technique.md
 | `npm ci` | Installe ce qu'il faut |
 | `npm run demarrer` | Lance le logiciel |
 | `npm run types` et `npm test` | Vérifie le code, les calculs et les PDF |
+| `npm run test:electron` | Rejoue ces tests avec le Node et le SQLite d'Electron |
+| `npm run etat` | Montre les modules en retard, les failles connues et le support d'Electron |
 | `npm run test:ecran` | Rejoue des parcours complets dans le logiciel |
 | `npm run installateur` | Crée l'installateur Windows, sur Windows |
 

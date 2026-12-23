@@ -26,6 +26,7 @@ jobs:
       - run: npm ci
       - run: npm run types
       - run: npm test
+      - run: npm run test:electron
       - run: xvfb-run -a npm run test:ecran
 
   windows:
@@ -38,6 +39,7 @@ jobs:
         with: { node-version: 24, cache: npm }
       - run: npm ci
       - run: npm test
+      - run: npm run test:electron
       - run: npm run installateur
       - name: Installer comme sur un vrai poste
         shell: pwsh

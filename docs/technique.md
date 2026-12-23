@@ -130,6 +130,30 @@ Les versions viennent des « Releases » du dépôt public `soft-gestion` (`buil
 
 GitHub teste une vraie mise à jour sous Windows (`tests/maj`) : avant la fusion depuis un serveur local, puis après chaque publication depuis GitHub (`verifier-publication.yml`). La question de Windows n'y apparaît pas : à essayer sur un vrai PC.
 
+## Suivi des modules
+
+Les versions sont figées par `package-lock.json` et embarquées dans chaque installateur : un module publié ailleurs ne change jamais un logiciel installé. Le suivi sert à ne pas laisser vieillir le logiciel. `npm run etat` montre les retards, les failles connues et le support d'Electron, sans rien changer.
+
+**Chaque mois**
+
+1. `npm ci`, puis `npm run etat`. Dates du support : [calendrier d'Electron](https://releases.electronjs.org/schedule).
+2. Mettre à jour les modules sur une branche, sans rétrograder ceux que npm annonce plus anciens. Lire les notes de version d'Electron, d'electron-updater et de swissqrbill.
+3. Lancer `npm run types`, `npm test`, `npm run test:electron` et `npm run test:ecran`, puis ouvrir la pull request, qui teste aussi l'installation et la mise à jour sous Windows.
+4. Un module qui fait échouer un test garde son ancienne version. Ne jamais adapter un test pour faire passer un module.
+
+**Electron**
+
+- Trois versions majeures sont soutenues à la fois. En passer une sur deux suffit, avant la fin de support de celle en place.
+- Suivre sa version de Node dans les workflows et dans `target` (`outils/construire.mjs`), et sa version de Chromium dans `vite.config.mts`.
+- Une publication qui change la version majeure d'Electron ne change pas la structure des données : la version précédente peut alors être réinstallée sur la même base. Après une migration, elle refuse de l'ouvrir.
+- Après ce changement, vérifier sur un vrai PC : le « Oui » de Windows, le programme de courrier et un bulletin QR lu par une application bancaire, sans valider le paiement.
+
+**En cas de défaut publié :** publier un numéro plus grand avec les anciens modules. Si le logiciel ne démarre plus, réinstaller à la main la version précédente depuis « Releases ».
+
+Une faille d'un module livré se corrige sans attendre le mois suivant. Celle d'un outil de fabrication attend. Réglages, « Copier les versions » donne ce qui est installé sur un poste.
+
+**Chaque année, en janvier :** norme QR de SIX, TVA et impôts, versions de Windows encore corrigées.
+
 ## Prévu pour la suite
 
 - **Reprise des anciens dossiers :** voir « Reprise de données existantes ». Les tables `clients`, `projets`, `heures`, `devis`, `pieces` et `paiements` ont `source` (fichier d'origine) et `cle_import` (identifiant stable, unique). Les anciennes factures peuvent garder des numéros en double.
