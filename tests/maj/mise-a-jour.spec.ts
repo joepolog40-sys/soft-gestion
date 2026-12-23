@@ -5,7 +5,8 @@ import { join } from 'node:path'
 import { _electron, expect, test } from '@playwright/test'
 
 // Vraie mise à jour, sur la machine Windows jetable de GitHub : le logiciel installé reçoit la version
-// suivante d'un serveur local et l'installe. Ne pas lancer sur un ordinateur qui a de vraies données.
+// suivante et l'installe. Elle vient d'un serveur local, ou de GitHub avec DEPUIS_GITHUB, comme chez l'utilisateur.
+// Ne pas lancer sur un ordinateur qui a de vraies données.
 
 const DOSSIER = join(process.env.ProgramFiles ?? '', 'Soft Gestion')
 const EXE = join(DOSSIER, 'Soft Gestion.exe')
@@ -26,8 +27,10 @@ test('le logiciel installé se met à jour sans perdre les données', async () =
     reponse.writeHead(200, { 'content-length': statSync(fichier).size })
     createReadStream(fichier).pipe(reponse)
   })
-  await new Promise<void>((pret) => serveur.listen(8765, '127.0.0.1', pret))
-  writeFileSync(join(DOSSIER, 'resources', 'app-update.yml'), 'provider: generic\nurl: http://127.0.0.1:8765\nupdaterCacheDirName: soft-gestion-updater\n')
+  if (!process.env.DEPUIS_GITHUB) {
+    await new Promise<void>((pret) => serveur.listen(8765, '127.0.0.1', pret))
+    writeFileSync(join(DOSSIER, 'resources', 'app-update.yml'), 'provider: generic\nurl: http://127.0.0.1:8765\nupdaterCacheDirName: soft-gestion-updater\n')
+  }
 
   // Hors du mode essai, comme pour le vrai travail.
   const logiciel = join(process.env.APPDATA!, 'Soft Gestion')

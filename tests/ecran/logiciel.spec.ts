@@ -188,6 +188,7 @@ test('de la première heure au paiement', async ({ l }) => {
   await photo(page, 'facture-finale')
   await page.getByRole('button', { name: 'Émettre…' }).click()
   await photo(page, 'emettre')
+  await affiche(page)
   await page.getByRole('dialog').getByRole('button', { name: 'Annuler' }).click()
   await emettre(page, 'F77 FF')
 
@@ -224,6 +225,7 @@ test('au forfait, correction et avoir', async ({ l }) => {
   await emettre(page, 'F77 DA1')
 
   await page.getByRole('button', { name: 'Créer une version corrigée' }).click()
+  await affiche(page)
   await page.getByRole('button', { name: 'Préparer la correction' }).click()
   await expect(page.getByRole('heading', { name: 'F77 DA1 (version 2)' })).toBeVisible()
   await page.getByLabel('Prix').fill('2000')
@@ -299,10 +301,10 @@ test('modifier une heure met à jour le brouillon ouvert', async ({ l }) => {
 test('une nouvelle version est annoncée sans interrompre le travail', async ({ l }) => {
   const { page, appli } = l
   await menu(page, 'Réglages')
-  // La recherche est finie avant de simuler une version : le logiciel installé, lui, cherche vraiment.
+  // La recherche est finie avant de simuler une version. Sur GitHub, l'adresse des mises à jour du logiciel installé ne répond pas.
   await page.getByRole('button', { name: 'Chercher une mise à jour' }).click()
   await expect(page.getByText(process.env.LOGICIEL_INSTALLE
-    ? /La recherche n’a pas abouti|Aucune nouvelle version/
+    ? /La recherche n’a pas abouti/
     : /actives que dans le logiciel installé/)).toBeVisible({ timeout: 60_000 })
   await appli.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.send('etat-mise-a-jour', { phase: 'prete', version: '9.9.9' }))
   await expect(page.getByText('La version 9.9.9 est prête.')).toBeVisible()
@@ -415,6 +417,7 @@ test('du devis à la facture finale sans rien retaper', async ({ l }) => {
   await expect(page.getByText('Repris sur')).toContainText('F77 FF')
   await photo(page, 'devis-accepte')
   await page.getByRole('button', { name: 'Copier vers un nouveau devis' }).click()
+  await affiche(page)
   await page.getByRole('button', { name: 'Créer la copie' }).click()
   await expect(page.getByRole('heading', { name: `Devis ${annee}-02` })).toBeVisible()
   await expect(page.getByLabel('Titre', { exact: true }).first()).toHaveValue('Façades en chêne massif')

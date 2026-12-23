@@ -56,3 +56,11 @@ jobs:
           gh release create "v$VERSION" --verify-tag --latest --title "Soft Gestion $VERSION" \
             --notes "Les logiciels installés proposent la mise à jour. Pour une première installation : télécharger le fichier .exe et l'ouvrir." \
             "installateur/Soft-Gestion-Installateur-$VERSION.exe" "installateur/Soft-Gestion-Installateur-$VERSION.exe.blockmap" installateur/latest.yml
+
+  # Un échec ici ne retire pas la version : il dit que les logiciels installés ne la voient peut-être pas.
+  essayer:
+    name: Essayer la version publiée
+    needs: publier
+    permissions: { contents: read }
+    uses: ./.github/workflows/verifier-publication.yml
+    with: { version: "${{ inputs.version }}" }

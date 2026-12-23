@@ -100,7 +100,7 @@ Réglages, « Charger des données existantes… » lit un fichier JSON prépar�
 
 Les versions viennent des « Releases » du dépôt public `soft-gestion` (`build.publish` dans `package.json`), publiées par `.github/workflows/publier.yml` avec le jeton intégré de GitHub. Il n'y a aucune clé à gérer, ni aucun jeton dans le logiciel. Ce dépôt doit rester public : sinon le logiciel installé ne pourrait plus lire ses mises à jour. Ne jamais changer `appId`, `productName` ni le nom du dépôt après la première installation : le logiciel installé ne trouverait plus ses mises à jour ou ses données.
 
-GitHub teste une vraie mise à jour sous Windows (`tests/maj`). La question de Windows n'y apparaît pas : à essayer sur un vrai PC.
+GitHub teste une vraie mise à jour sous Windows (`tests/maj`) : avant la fusion depuis un serveur local, puis après chaque publication depuis GitHub (`verifier-publication.yml`). La question de Windows n'y apparaît pas : à essayer sur un vrai PC.
 
 ## Prévu pour la suite
 
