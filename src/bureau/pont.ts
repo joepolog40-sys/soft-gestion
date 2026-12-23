@@ -15,7 +15,9 @@ export interface EtatMiseAJour {
 
 /** Ce que seul le programme Windows peut faire. */
 export interface ApiBureau {
-  version: () => string
+  /** Versions du logiciel, d'Electron et de Windows, sur une ligne. */
+  versions: () => string
+  copierVersions: () => void
   choisirDossier: (depart: string) => Promise<string | null>
   choisirLogo: () => Promise<string | null>
   /** Contenu du fichier de données choisi, ou `null`. */

@@ -394,6 +394,12 @@ test('une nouvelle version est annoncée sans interrompre le travail', async ({ 
   await expect(page.getByText('La version 9.9.9 est prête.')).toBeVisible()
   await expect(page.getByRole('button', { name: 'Installer et redémarrer' })).toBeVisible()
   await photo(page, 'mise-a-jour')
+
+  await page.getByRole('button', { name: 'Copier les versions' }).click()
+  await expect(page.getByRole('button', { name: 'Versions copiées' })).toBeVisible()
+  const copie = await appli.evaluate(({ clipboard }) => clipboard.readText())
+  expect(copie).toMatch(/^Soft Gestion \d+\.\d+\.\d+ · Electron \d+\.\d+\.\d+ · SQLite \d+\.\d+\.\d+ · .+ \(.+\)$/)
+  await expect(page.getByText(copie)).toBeVisible()
 })
 
 test('les dossiers des nouveaux clients et projets sont créés', async ({ l }) => {

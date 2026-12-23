@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
+import { release, version as nomSysteme } from 'node:os'
 import { dirname, join } from 'node:path'
-import { app, BrowserWindow, dialog, ipcMain, Menu, session, shell } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, session, shell } from 'electron'
 import { autoUpdater } from 'electron-updater'
 import { formaterMontant } from '../commun/argent'
 import { formaterDate } from '../commun/dates'
@@ -159,9 +160,14 @@ async function preparerMessage(clientId: number, sujet: string, pdf: string, tex
     `mailto:${encodeURIComponent(lireClient(ctx, clientId).email).replace(/%40/g, '@')}?subject=${encodeURIComponent(sujet)}&body=${encodeURIComponent(corps)}`)
 }
 
+const versions = () => [
+  `Soft Gestion ${app.getVersion()}`, `Electron ${process.versions.electron}`, `SQLite ${process.versions.sqlite}`, `${nomSysteme()} (${release()})`,
+].join(' · ')
+
 function creerApiBureau(): Api['bureau'] {
   return {
-    version: () => app.getVersion(),
+    versions,
+    copierVersions: () => clipboard.writeText(versions()),
     choisirDossier: async (depart) => {
       const r = await dialog.showOpenDialog(fenetre!, { properties: ['openDirectory', 'createDirectory'], ...(depart ? { defaultPath: depart } : {}) })
       return r.filePaths[0] ?? null

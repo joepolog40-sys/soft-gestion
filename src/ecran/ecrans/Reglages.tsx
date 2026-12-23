@@ -155,7 +155,8 @@ const PHASES: Record<EtatMiseAJour['phase'], (version: string | null) => string>
 }
 
 function MiseAJour() {
-  const { donnees: version } = useDonnees(bureau.version, [])
+  const { donnees: versions } = useDonnees(bureau.versions, [])
+  const [copie, setCopie] = useState(false)
   const [etat, setEtat] = useState<EtatMiseAJour | null>(null)
   const { enCours, lancer } = useAction()
   useEffect(() => window.pont.surEtatMiseAJour((e) => setEtat((x) => (x ? e : x))), [])
@@ -164,9 +165,10 @@ function MiseAJour() {
       <p>Le logiciel cherche les nouvelles versions tout seul. Rien ne s'installe sans votre accord.</p>
       <div className="boutons gauche">
         <Bouton disabled={enCours} onClick={() => void lancer(async () => setEtat(await bureau.chercherMiseAJour()))}>Chercher une mise à jour</Bouton>
+        <Bouton disabled={enCours} onClick={() => void lancer(async () => { await bureau.copierVersions(); setCopie(true) })}>{copie ? 'Versions copiées' : 'Copier les versions'}</Bouton>
         {etat && <span role="status">{PHASES[etat.phase](etat.version)}</span>}
       </div>
-      <p className="aide">Soft Gestion {version}</p>
+      <p className="aide">{versions}</p>
     </section>
   )
 }
