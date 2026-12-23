@@ -1,0 +1,36 @@
+# Installe une ancienne version sous Windows et vérifie qu'elle trouve sur GitHub la version publiée, puis l'installe.
+name: Vérifier une version publiée
+
+on:
+  workflow_dispatch:
+    inputs:
+      version: { description: "Dernière version publiée (ex. 1.0.1)", type: string, required: true }
+  workflow_call:
+    inputs:
+      version: { type: string, required: true }
+
+permissions:
+  contents: read
+
+jobs:
+  mise-a-jour:
+    name: Mise à jour depuis GitHub
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with: { node-version: 24, cache: npm }
+      - run: npm ci
+      - run: npm version 0.0.1 --no-git-tag-version
+      - run: npm run installateur
+      - name: Installer l'ancienne version
+        shell: pwsh
+        run: |
+          Start-Process (Get-ChildItem installateur/*.exe | Select-Object -First 1).FullName -ArgumentList '/S' -Wait
+          if (-not (Test-Path "$env:ProgramFiles\Soft Gestion\Soft Gestion.exe")) { throw "L'installation a échoué" }
+      - name: Se mettre à jour depuis GitHub
+        env:
+          DEPUIS_GITHUB: '1'
+          VERSION_SUIVANTE: ${{ inputs.version }}
+        run: npx playwright test -c playwright.maj.config.ts --trace off
