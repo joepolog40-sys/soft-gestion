@@ -5,7 +5,7 @@ import { arrondir } from '../commun/argent'
 import { ajouterJours, estDate, formaterDate } from '../commun/dates'
 import { nomDevis } from '../commun/devis'
 import { erreurIban } from '../commun/iban'
-import { calculerTotaux, descriptifProjet, libelleRabais, montantLigne, nomPiece, titreEtape, typeCourt } from '../commun/pieces'
+import { calculerTotaux, descriptifProjet, libelleRabais, ligneLisible, MONTANT_MAX, montantLigne, nomPiece, titreEtape, typeCourt } from '../commun/pieces'
 import type {
   Adresse, BrouillonSaisi, Controle, Emission, Heure, Ligne, NouvellePiece, Paiement, PieceBase, PieceDetail, PieceResume, Projet,
 } from '../commun/types'
@@ -13,24 +13,25 @@ import { ErreurMetier, noter, type Contexte } from './base'
 import { lireClient } from './clients'
 import type { ContenuPiece, Decompte } from './contenu'
 import { devisAFacturer, lignesDuDevis } from './devis'
-import { copierDansDossiers, ecrireSansEcraser, nomFichierArchive } from './fichiers'
+import { archiver, copierDansDossiers, nomFichierArchive, noterAttente, type EchecCopie, type LieuCopie } from './fichiers'
 import { genererPdf } from './pdf'
 import { lireEtapes, lireProjet } from './projets'
 import { lireReglages } from './reglages'
-import { AVOIR_SQL, PAYE_SQL } from './soldes'
+import { AVOIR_SQL, PAYE_SQL, tarifSql } from './soldes'
 
-type LignePiece = PieceBase & Pick<PieceDetail,
+export type LignePiece = PieceBase & Pick<PieceDetail,
   | 'texte' | 'phraseFin' | 'rabaisType' | 'rabaisValeur' | 'rabaisLibelle' | 'arrondi' | 'joindreHeures' | 'montrerNc' | 'baseHeures'> & {
   etapesChoisies: string | null
   echeance: string | null
   totalCents: number | null
   contenu: string | null
   pdfFichier: string | null
+  pdfSha256: string | null
 }
 
 const COLONNES_LIGNE = 'type, description, unite, quantite, prix, origine, etape_id, acompte_id, modifiee, quantite_notee, devis_id'
 
-function lirePiece(ctx: Contexte, id: number): LignePiece {
+export function lirePiece(ctx: Contexte, id: number): LignePiece {
   const p = ctx.base.une<LignePiece>('SELECT * FROM pieces WHERE id = ?', id)
   if (!p) throw new ErreurMetier("Cette facture n'existe plus.")
   return p
@@ -95,6 +96,7 @@ function resumer(ctx: Contexte, condition: string, ...params: number[]): PieceRe
 export function lirePieceDetail(ctx: Contexte, id: number): PieceDetail {
   const p = lirePiece(ctx, id)
   const resume = resumer(ctx, 'f.id = ?', id)[0]!
+  const corrigee = p.corrigeId === null ? null : lirePiece(ctx, p.corrigeId)
   const nommee = (l: PieceBase | undefined) => (l ? { id: l.id, nom: nomPiece(l) } : null)
   return {
     ...resume,
@@ -112,7 +114,7 @@ export function lirePieceDetail(ctx: Contexte, id: number): PieceDetail {
     avoirs: resumer(ctx, "f.corrige_id = ? AND f.type = 'AV'", id)
       .map((a) => ({ id: a.id, nom: a.nom, totalCents: a.totalCents, statut: a.statut })),
     remplaceePar: nommee(ctx.base.une<PieceBase>("SELECT * FROM pieces WHERE corrige_id = ? AND type <> 'AV'", id)),
-    corrige: p.corrigeId === null ? null : nommee(lirePiece(ctx, p.corrigeId)),
+    corrige: corrigee && { id: corrigee.id, nom: nomPiece(corrigee), statut: corrigee.statut },
     aActualiser: p.statut === 'brouillon' ? ecarts(ctx, p) : [],
     pdfPresent: p.pdfFichier !== null,
   }
@@ -123,12 +125,15 @@ export function lirePieceDetail(ctx: Contexte, id: number): PieceDetail {
 interface HeurePiece extends Omit<Heure, 'id' | 'projetId' | 'plages'> {
   heureId: number | null
   facturee: boolean
+  tarifHoraire: number
+  tarifDeplacement: number
 }
 
 /**
  * Heures du projet pour cette pièce. `facturee` : comptée sur elle.
  * Une DA prend les heures qu'aucune autre DA ni facture finale émise ne compte. Une FF prend tout ce qui n'est pas sur une autre FF :
  * les acomptes sont ensuite déduits à leur montant émis, donc une heure ajoutée après une DA n'est jamais perdue.
+ * Une heure déjà comptée sur une pièce émise garde le tarif de cette pièce. Les autres suivent le tarif actuel du projet.
  */
 function heuresDuProjet(ctx: Contexte, p: Pick<LignePiece, 'id' | 'corrigeId' | 'projetId' | 'type' | 'baseHeures' | 'etapesChoisies'>): HeurePiece[] {
   if (p.projetId === null) return []
@@ -136,10 +141,12 @@ function heuresDuProjet(ctx: Contexte, p: Pick<LignePiece, 'id' | 'corrigeId' | 
   const choix = p.etapesChoisies === null ? null : new Set(JSON.parse(p.etapesChoisies) as (number | null)[])
   return ctx.base.toutes<HeurePiece & { prise: number }>(`
     SELECT h.id AS heure_id, h.date, h.etape_id, h.description, h.heures_c, h.heures_nc, h.trajet, h.deplacement,
+      ${tarifSql('tarif_horaire', 'p.tarif_horaire', 'AND f.id <> ?')} AS tarif_horaire,
+      ${tarifSql('tarif_deplacement', 'p.tarif_deplacement', 'AND f.id <> ?')} AS tarif_deplacement,
       EXISTS (SELECT 1 FROM piece_heures ph JOIN pieces f ON f.id = ph.piece_id
         WHERE ph.heure_id = h.id AND ph.facturee = 1 AND f.projet_id = h.projet_id AND ${autres}
           AND f.statut <> 'remplacee' AND f.id <> ? AND f.id <> ?) AS prise
-    FROM heures h WHERE h.projet_id = ? ORDER BY h.date, h.id`, p.id, p.corrigeId ?? 0, p.projetId)
+    FROM heures h JOIN projets p ON p.id = h.projet_id WHERE h.projet_id = ? ORDER BY h.date, h.id`, p.id, p.id, p.id, p.corrigeId ?? 0, p.projetId)
     .map(({ prise, ...h }) => ({ ...h, facturee: p.baseHeures && !prise && (choix === null || choix.has(h.etapeId)) }))
 }
 
@@ -174,6 +181,13 @@ const LIGNE: Ligne = {
   etapeId: null, acompteId: null, modifiee: false, quantiteNotee: null, devisId: null,
 }
 
+/** Quantité à chaque tarif, le tarif actuel en dernier. Sans rien à compter : zéro au tarif donné, ou aucune ligne. */
+function parTarif(heures: HeurePiece[], quoi: 'heuresC' | 'deplacement', tarif: 'tarifHoraire' | 'tarifDeplacement', vide: number | null): [prix: number, quantite: number][] {
+  const sommes = new Map<number, number>()
+  for (const h of heures) if (h[quoi] > 0) sommes.set(h[tarif], (sommes.get(h[tarif]) ?? 0) + h[quoi])
+  return sommes.size || vide === null ? [...sommes] : [[vide, 0]]
+}
+
 function lignesDesHeures(ctx: Contexte, p: LignePiece, heures: HeurePiece[]): Ligne[] {
   if (!p.baseHeures || p.projetId === null) return []
   const projet = lireProjet(ctx, p.projetId)
@@ -187,14 +201,13 @@ function lignesDesHeures(ctx: Contexte, p: LignePiece, heures: HeurePiece[]): Li
   if (comptees.some((h) => h.etapeId === null)) blocs.push({ id: null, titre: etapes.length ? 'Autres travaux' : null })
   return blocs.flatMap(({ id, titre }) => {
     const siennes = comptees.filter((h) => h.etapeId === id)
-    const heuresC = somme(siennes, (h) => h.heuresC)
-    const deplacement = somme(siennes, (h) => h.deplacement)
     const lignes: Ligne[] = []
     if (titre) lignes.push({ ...LIGNE, type: 'titre', origine: 'etape', etapeId: id, description: titre })
-    lignes.push({ ...LIGNE, origine: 'heures', etapeId: id, description: f.libelleHeures, unite: f.uniteHeures,
-      quantite: heuresC, prix: projet.tarifHoraire, quantiteNotee: heuresC })
-    if (deplacement > 0) lignes.push({ ...LIGNE, origine: 'deplacement', etapeId: id, description: f.libelleDeplacement, unite: f.uniteDeplacement,
-      quantite: deplacement, prix: projet.tarifDeplacement, quantiteNotee: deplacement })
+    // Une ligne par tarif : d'habitude, il n'y en a qu'un.
+    for (const [prix, quantite] of parTarif(siennes, 'heuresC', 'tarifHoraire', projet.tarifHoraire))
+      lignes.push({ ...LIGNE, origine: 'heures', etapeId: id, description: f.libelleHeures, unite: f.uniteHeures, quantite, prix, quantiteNotee: quantite })
+    for (const [prix, quantite] of parTarif(siennes, 'deplacement', 'tarifDeplacement', null))
+      lignes.push({ ...LIGNE, origine: 'deplacement', etapeId: id, description: f.libelleDeplacement, unite: f.uniteDeplacement, quantite, prix, quantiteNotee: quantite })
     return lignes
   })
 }
@@ -206,25 +219,50 @@ function lignesDesAcomptes(p: LignePiece, acomptes: Acompte[]): Ligne[] {
   }))
 }
 
-const cleLigne = (l: Ligne) => `${l.origine}:${l.etapeId ?? ''}`
+const automatique = (l: Ligne) => l.origine !== 'libre' && l.origine !== 'acompte'
+
+/**
+ * Retrouve chaque ligne automatique d'une fois à l'autre, par son origine et son étape. Avec plusieurs tarifs, une étape a
+ * plusieurs lignes : on compare alors aussi la quantité notée et le prix. Une ligne n'est jamais prise deux fois.
+ */
+function apparier(lignes: Ligne[], cibles: Ligne[]): Map<Ligne, Ligne> {
+  const paires = new Map<Ligne, Ligne>()
+  const libres = new Set(cibles.filter(automatique))
+  const criteres: ((l: Ligne, c: Ligne) => boolean)[] = [
+    (l, c) => l.quantiteNotee === c.quantiteNotee && l.prix === c.prix, (l, c) => l.quantiteNotee === c.quantiteNotee, (l, c) => l.prix === c.prix, () => true,
+  ]
+  for (const convient of criteres)
+    for (const l of lignes) {
+      if (!automatique(l) || paires.has(l)) continue
+      const cible = [...libres].find((c) => c.origine === l.origine && c.etapeId === l.etapeId && convient(l, c))
+      if (!cible) continue
+      paires.set(l, cible)
+      libres.delete(cible)
+    }
+  return paires
+}
 
 /** Remplace les lignes automatiques, garde celles changées ou ajoutées à la main et leur ordre. */
 function fusionner(actuelles: Ligne[], auto: Ligne[]): Ligne[] {
-  const nouvelles = new Map(auto.map((l) => [cleLigne(l), l]))
+  const paires = apparier(actuelles, auto)
+  // Ligne du résultat qui tient la place de chaque ligne automatique.
+  const placees = new Map<Ligne, Ligne>()
   const resultat: Ligne[] = []
   for (const l of actuelles) {
     if (l.origine === 'acompte') continue
     if (l.origine === 'libre') { resultat.push(l); continue }
-    const nouvelle = nouvelles.get(cleLigne(l))
-    nouvelles.delete(cleLigne(l))
-    if (l.modifiee) resultat.push({ ...l, quantiteNotee: nouvelle?.quantiteNotee ?? (l.type === 'titre' ? null : 0) })
-    else if (nouvelle) resultat.push(nouvelle)
+    const nouvelle = paires.get(l)
+    const gardee = l.modifiee ? { ...l, quantiteNotee: nouvelle?.quantiteNotee ?? (l.type === 'titre' ? null : 0) } : nouvelle
+    if (!gardee) continue
+    if (nouvelle) placees.set(nouvelle, gardee)
+    resultat.push(gardee)
   }
   // Une ligne nouvelle se place après la dernière ligne automatique qui la précède dans l'ordre normal.
   auto.forEach((l, i) => {
-    if (!nouvelles.has(cleLigne(l))) return
-    const avant = auto.slice(0, i).map(cleLigne)
-    const position = resultat.findLastIndex((r) => r.origine !== 'libre' && avant.includes(cleLigne(r)))
+    if (placees.has(l)) return
+    const avant = new Set(auto.slice(0, i).map((a) => placees.get(a)))
+    const position = resultat.findLastIndex((r) => avant.has(r))
+    placees.set(l, l)
     resultat.splice(position + 1, 0, l)
   })
   return resultat
@@ -256,7 +294,9 @@ function actualiser(ctx: Contexte, p: LignePiece): void {
     ...lignesDesAcomptes(p, acomptesADeduire(ctx, p)),
   ]
   ecrireLignes(ctx, p.id, lignes)
-  ecrireHeures(ctx, p.id, heures)
+  // La correction d'une pièce reprise d'un ancien fichier garde les heures qu'elle a déjà facturées.
+  const reprises = !p.baseHeures && ctx.base.une('SELECT 1 FROM piece_heures WHERE piece_id = ? AND facturee = 1', p.id)
+  if (!reprises) ecrireHeures(ctx, p.id, heures)
 }
 
 /** Reprend les heures, les devis acceptés et les acomptes actuels dans un brouillon. */
@@ -274,11 +314,16 @@ function ecarts(ctx: Contexte, p: LignePiece): string[] {
   if (p.baseHeures) {
     const empreinte = (heures: HeurePiece[]) => heures.filter((h) => h.facturee)
       .map((h) => [h.heureId, h.etapeId, h.heuresC, h.deplacement].join(':')).sort().join('|')
+    const actuelles = heuresDuProjet(ctx, p)
     const copie = ctx.base.toutes<HeurePiece>('SELECT * FROM piece_heures WHERE piece_id = ? ORDER BY date, id', p.id)
-    if (empreinte(copie) !== empreinte(heuresDuProjet(ctx, p))) messages.push('Les heures du projet ont changé depuis la préparation de cette facture.')
-    const projet = lireProjet(ctx, p.projetId)
-    const tarifChange = lignes.some((l) => !l.modifiee
-      && ((l.origine === 'heures' && l.prix !== projet.tarifHoraire) || (l.origine === 'deplacement' && l.prix !== projet.tarifDeplacement)))
+    if (empreinte(copie) !== empreinte(actuelles)) messages.push('Les heures du projet ont changé depuis la préparation de cette facture.')
+    const actuels = new Map(actuelles.map((h) => [h.heureId, h]))
+    const autreTarif = copie.some((h) => {
+      const a = h.facturee ? actuels.get(h.heureId) : undefined
+      return a && ((h.heuresC > 0 && a.tarifHoraire !== h.tarifHoraire) || (h.deplacement > 0 && a.tarifDeplacement !== h.tarifDeplacement))
+    })
+    const tarifs = new Set(lignesDesHeures(ctx, p, actuelles).map((l) => `${l.origine}:${l.prix}`))
+    const tarifChange = autreTarif || lignes.some((l) => !l.modifiee && l.quantite > 0 && (l.origine === 'heures' || l.origine === 'deplacement') && !tarifs.has(`${l.origine}:${l.prix}`))
     if (tarifChange) messages.push('Le tarif du projet a changé.')
   }
   if (p.type === 'FF') {
@@ -297,6 +342,20 @@ function ecarts(ctx: Contexte, p: LignePiece): string[] {
   return messages
 }
 
+/** Un acompte déduit qui n'est plus valable, ou plus à ce montant. Un acompte retiré à la main n'en fait pas partie. */
+function acomptePerime(ctx: Contexte, p: LignePiece, lignes: Ligne[]): boolean {
+  const attendus = new Map(acomptesADeduire(ctx, p).map((a) => [a.id, a.montant]))
+  return lignes.some((l) => l.acompteId !== null && attendus.get(l.acompteId) !== -l.prix)
+}
+
+/** Heures comptées sur ce brouillon, puis changées ou supprimées. Des heures ajoutées depuis iront simplement sur la suite. */
+function heuresPerimees(ctx: Contexte, p: LignePiece): boolean {
+  return p.baseHeures && ctx.base.une(`
+    SELECT 1 FROM piece_heures ph LEFT JOIN heures h ON h.id = ph.heure_id
+    WHERE ph.piece_id = ? AND ph.facturee = 1 AND (h.id IS NULL OR h.projet_id IS NOT ? OR h.heures_c <> ph.heures_c OR h.deplacement <> ph.deplacement)`,
+  p.id, p.projetId) !== undefined
+}
+
 // ---------------------------------------------------------------- Création
 
 /** Le numéro suit la plus grande facture existante : un brouillon supprimé libère donc le sien. */
@@ -305,11 +364,11 @@ export function prochainNumero(ctx: Contexte): number {
   return Math.max(lireReglages(ctx).facturation.premierNumero, ...numeros.map((n) => n + 1))
 }
 
-/** Numéro partagé par les pièces d'un projet, jusqu'à sa facture finale. Un nouveau numéro repart ensuite. */
+/** Numéro partagé par les pièces d'un projet, jusqu'à l'émission de sa facture finale. Un nouveau numéro repart ensuite. */
 function numeroPourProjet(ctx: Contexte, projetId: number): string {
   const ouvert = ctx.base.une<{ numero: string }>(`
-    SELECT f.numero FROM pieces f WHERE f.projet_id = ? AND f.type = 'DA' AND f.statut <> 'remplacee'
-      AND NOT EXISTS (SELECT 1 FROM pieces ff WHERE ff.projet_id = f.projet_id AND ff.numero = f.numero AND ff.type = 'FF')
+    SELECT f.numero FROM pieces f WHERE f.projet_id = ? AND f.type IN ('DA', 'FF') AND f.statut <> 'remplacee'
+      AND NOT EXISTS (SELECT 1 FROM pieces ff WHERE ff.projet_id = f.projet_id AND ff.numero = f.numero AND ff.type = 'FF' AND ff.statut = 'emise')
     ORDER BY f.id DESC`, projetId)
   return ouvert?.numero ?? String(prochainNumero(ctx))
 }
@@ -363,7 +422,7 @@ const dejaFacture = (ctx: Contexte, projetId: number) =>
   ctx.base.une("SELECT 1 FROM pieces WHERE projet_id = ? AND type = 'FF' AND statut = 'emise'", projetId) !== undefined
 
 /** Facture finale émise qui a déjà déduit cette demande d'acompte. */
-function deduiteSur(ctx: Contexte, id: number): PieceBase | undefined {
+export function deduiteSur(ctx: Contexte, id: number): PieceBase | undefined {
   return ctx.base.une<PieceBase>(`
     SELECT f.* FROM lignes l JOIN pieces f ON f.id = l.piece_id WHERE l.acompte_id = ? AND f.statut = 'emise'`, id)
 }
@@ -393,8 +452,8 @@ export function corrigerPiece(ctx: Contexte, id: number): PieceDetail {
     })
     ecrireLignes(ctx, nouvelle, lireLignes(ctx, id))
     ctx.base.executer(`
-      INSERT INTO piece_heures (piece_id, heure_id, facturee, date, etape_id, description, heures_c, heures_nc, trajet, deplacement)
-      SELECT ?, heure_id, facturee, date, etape_id, description, heures_c, heures_nc, trajet, deplacement
+      INSERT INTO piece_heures (piece_id, heure_id, facturee, date, etape_id, description, heures_c, heures_nc, trajet, deplacement, tarif_horaire, tarif_deplacement)
+      SELECT ?, heure_id, facturee, date, etape_id, description, heures_c, heures_nc, trajet, deplacement, tarif_horaire, tarif_deplacement
       FROM piece_heures WHERE piece_id = ? ORDER BY id`, nouvelle, id)
     noter(ctx, 'piece', nouvelle, 'correction préparée', { corrige: nomPiece(p) })
     return lirePieceDetail(ctx, nouvelle)
@@ -432,14 +491,6 @@ export function annulerAvoir(ctx: Contexte, id: number): PieceDetail {
   return lirePieceDetail(ctx, id)
 }
 
-export function supprimerBrouillon(ctx: Contexte, id: number): void {
-  const p = lireBrouillon(ctx, id)
-  ctx.base.transaction(() => {
-    ctx.base.executer('DELETE FROM pieces WHERE id = ?', id)
-    noter(ctx, 'piece', id, 'brouillon supprimé', { nom: nomPiece(p) })
-  })
-}
-
 // ---------------------------------------------------------------- Modification
 
 export function enregistrerBrouillon(ctx: Contexte, id: number, saisi: BrouillonSaisi): PieceDetail {
@@ -458,18 +509,18 @@ export function enregistrerBrouillon(ctx: Contexte, id: number, saisi: Brouillon
       arrondi: saisi.arrondi, joindreHeures: saisi.joindreHeures, montrerNc: saisi.montrerNc,
     })
     const avant = lireLignes(ctx, id)
-    const automatiques = new Map(avant.filter((l) => l.origine !== 'libre' && l.origine !== 'acompte').map((l) => [cleLigne(l), l]))
+    const automatiques = apparier(saisi.lignes, avant)
     const devis = new Set(avant.map((l) => l.devisId))
     const acomptes = new Map(avant.filter((l) => l.acompteId !== null).map((l) => [l.acompteId, l]))
     ecrireLignes(ctx, id, saisi.lignes.flatMap((l): Ligne[] => {
-      if (!Number.isSafeInteger(l.quantite) || !Number.isSafeInteger(l.prix)) throw new ErreurMetier('Une quantité ou un prix est illisible.')
+      if (!ligneLisible(l)) throw new ErreurMetier('Une quantité ou un prix est illisible.')
       // Le montant d'un acompte vient toujours de la pièce émise ; la ligne peut seulement être retirée.
       if (l.origine === 'acompte') {
         const acompte = acomptes.get(l.acompteId)
         return acompte ? [acompte] : []
       }
       if (l.origine === 'libre') return [{ ...LIGNE, type: l.type, description: l.description, unite: l.unite, quantite: l.quantite, prix: l.prix, devisId: devis.has(l.devisId) ? l.devisId : null }]
-      const a = automatiques.get(cleLigne(l))
+      const a = automatiques.get(l)
       if (!a) return []
       const change = a.description !== l.description || a.unite !== l.unite || a.quantite !== l.quantite || a.prix !== l.prix
       return [{ ...a, description: l.description, unite: l.unite, quantite: l.quantite, prix: l.prix, modifiee: a.modifiee || change }]
@@ -501,6 +552,7 @@ export function controlerPiece(ctx: Contexte, id: number): Controle {
   const complete = (a: Adresse) => Boolean(a.nom && a.npa && a.localite)
 
   if (!lignes.some((l) => l.type === 'ligne')) bloquants.push("La facture n'a aucune ligne.")
+  if (total > MONTANT_MAX) bloquants.push('Le total de la facture est trop grand. Vérifiez les quantités et les prix.')
   if (!complete(client)) bloquants.push(`L'adresse de ${client.nom} est incomplète (NPA et localité).`)
   if (!complete(r.entreprise)) bloquants.push("L'adresse de l'entreprise est incomplète dans les réglages.")
   if (p.type !== 'AV' && total > 0) {
@@ -515,6 +567,9 @@ export function controlerPiece(ctx: Contexte, id: number): Controle {
     if (finale) bloquants.push(`${nomPiece(finale)} est déjà émise : elle ne pourrait plus déduire cet acompte.`)
   }
   if (p.type === 'FF') {
+    // Émise ainsi, elle déduirait un faux montant, ou bloquerait des heures à leur ancienne valeur.
+    if (acomptePerime(ctx, p, lignes)) bloquants.push("Un acompte déduit a changé depuis la préparation de cette facture. Cliquez d'abord sur « Reprendre ».")
+    if (heuresPerimees(ctx, p)) bloquants.push("Des heures comptées sur cette facture ont été modifiées ou supprimées depuis. Cliquez d'abord sur « Reprendre ».")
     if (total < 0) avertissements.push('Le total est négatif : la facture partira sans bulletin QR.')
     if (lignes.some((l) => l.devisId !== null && l.type === 'ligne' && /impr[ée]vu/i.test(l.description) && montantLigne(l) > 0))
       avertissements.push("La réserve pour imprévus du devis est facturée. Retirez-la si elle n'a pas servi.")
@@ -562,7 +617,8 @@ function construireDecompte(ctx: Contexte, p: LignePiece): Decompte | null {
       lignes: heures
         // Sans la colonne NC, une ligne qui n'a que des heures NC n'a rien à montrer.
         .filter((h) => h.etapeId === id && (p.montrerNc || h.heuresC > 0 || h.deplacement > 0))
-        .map((h) => ({ date: h.date, description: h.description, heuresC: h.heuresC, heuresNc: h.heuresNc, trajet: h.trajet, deplacement: h.deplacement })),
+        .map((h) => ({ date: h.date, description: h.description, heuresC: h.heuresC, heuresNc: h.heuresNc, trajet: h.trajet, deplacement: h.deplacement,
+          tarifHoraire: h.tarifHoraire, tarifDeplacement: h.tarifDeplacement })),
     })),
   }
 }
@@ -623,6 +679,17 @@ export function cheminPdf(ctx: Contexte, id: number): string {
   return chemin
 }
 
+const TOUS_LIEUX: LieuCopie[] = ['projet', 'comptabilite']
+
+/** Copie le PDF d'une pièce émise dans les dossiers. Ce qui échoue reste en attente. */
+export function rangerPiece(ctx: Contexte, id: number, lieux: LieuCopie[] = TOUS_LIEUX): EchecCopie[] {
+  const p = lirePiece(ctx, id)
+  const projet = p.projetId === null ? null : lireProjet(ctx, p.projetId)
+  const echecs = copierDansDossiers(ctx, p, p.date!, lireClient(ctx, p.clientId), projet, readFileSync(cheminPdf(ctx, id)), lieux)
+  noterAttente(ctx, 'piece', id, echecs.map((e) => e.lieu))
+  return echecs
+}
+
 /** Fige la pièce : montant, date, heures et PDF ne changent plus. */
 export async function emettrePiece(ctx: Contexte, id: number): Promise<Emission> {
   const p = lireBrouillon(ctx, id)
@@ -636,15 +703,14 @@ export async function emettrePiece(ctx: Contexte, id: number): Promise<Emission>
   const projet = p.projetId === null ? null : lireProjet(ctx, p.projetId)
   const sousDossier = join('factures', contenu.date.slice(0, 4))
   // Écrit avant l'émission : une pièce émise a toujours son PDF.
-  const nomPdf = ecrireSansEcraser(join(ctx.dossier, sousDossier), nomFichierArchive(p, client, projet), pdf)
-  const relatif = join(sousDossier, nomPdf)
+  const relatif = archiver(ctx.dossier, sousDossier, nomFichierArchive(p, client, projet), pdf)
   try {
     figer()
   } catch (e) {
     rmSync(join(ctx.dossier, relatif), { force: true })
     throw e
   }
-  const avertissements = copierDansDossiers(ctx, p, contenu.date, client, projet, pdf)
+  const avertissements = rangerPiece(ctx, id).map((e) => e.message).filter(Boolean)
   return { piece: lirePieceDetail(ctx, id), avertissements }
 
   function figer(): void {
@@ -664,6 +730,8 @@ export async function emettrePiece(ctx: Contexte, id: number): Promise<Emission>
       statut: 'emise', date: contenu.date, echeance: contenu.echeance, totalCents: contenu.totaux.total, contenu: fige,
       emiseLe: new Date().toISOString(), pdfFichier: relatif, pdfSha256: createHash('sha256').update(pdf).digest('hex'),
     })
+    // Noté avant de copier : même après une coupure, les copies seront faites.
+    noterAttente(ctx, 'piece', id, TOUS_LIEUX)
     noter(ctx, 'piece', id, 'émise', { nom: contenu.nom, total: contenu.totaux.total, date: contenu.date })
     })
   }
@@ -681,6 +749,14 @@ export function enregistrerPaiement(ctx: Contexte, saisi: Omit<Paiement, 'id'> &
     noter(ctx, 'paiement', id, 'enregistré', { piece: nomPiece(p), montant: saisi.montant, date: saisi.date })
   })
   return lirePieceDetail(ctx, p.id)
+}
+
+/** La facture redevient à encaisser en entier. */
+export function annulerPaiements(ctx: Contexte, pieceId: number): PieceDetail {
+  return ctx.base.transaction(() => {
+    for (const { id } of ctx.base.toutes<{ id: number }>('SELECT id FROM paiements WHERE piece_id = ?', pieceId)) supprimerPaiement(ctx, id)
+    return lirePieceDetail(ctx, pieceId)
+  })
 }
 
 export function supprimerPaiement(ctx: Contexte, id: number): PieceDetail {

@@ -40,10 +40,10 @@ export interface ApiBureau {
   /** Remplace les données par cette sauvegarde. Le logiciel redémarre. */
   restaurer: (chemin: string) => Promise<void>
   etatSecours: () => EtatSecours
-  /** Dossier de l'essai, ou `null` pour le vrai travail. */
+  /** Dossier d'un essai commencé avec une ancienne version, ou `null` pour le vrai travail. */
   essai: () => string | null
-  /** Passe de l'essai au vrai travail, ou l'inverse. Le logiciel redémarre. */
-  changerMode: (essai: boolean) => Promise<void>
+  /** Passe de l'essai au vrai travail. Le logiciel redémarre. */
+  terminerEssai: () => Promise<void>
   etatMiseAJour: () => EtatMiseAJour
   chercherMiseAJour: () => Promise<EtatMiseAJour>
   /** Sauvegarde, puis installe et redémarre. `false` si Windows a reçu « Non ». */

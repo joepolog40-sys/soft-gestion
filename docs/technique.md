@@ -20,13 +20,29 @@ Une nouvelle fonction s'ajoute dans `src/noyau`, puis dans `src/noyau/api.ts` : 
 - Dates en texte `AAAA-MM-JJ`, en heure locale.
 - Le total d'une pièce est toujours la somme des lignes affichées : `calculerTotaux` est le seul calcul.
 - Une pièce s'identifie par numéro, type, rang et version. `DA1`, `DA2` et `FF` d'un projet partagent le numéro.
-- Une pièce émise ne change plus : montant, date, heures jointes et PDF. Une correction est une nouvelle version, ou un avoir.
+- Une FF ne part pas si un acompte déduit ou des heures comptées ont changé depuis sa préparation : il faut d'abord « Reprendre ».
+- Une pièce émise ne change plus : montant, date, heures jointes et PDF. Une correction est une nouvelle version, ou un avoir. Sinon, elle repasse d'abord en brouillon (voir « Revenir en arrière »).
 - Une DA compte les heures qu'aucune autre pièce ne compte. Une FF compte toutes les heures du projet, puis déduit les DA réellement émises à leur montant figé. Des heures ajoutées ou changées après une DA arrivent donc toujours sur la FF.
+- Un nouveau tarif ne vaut que pour la suite. Celui des réglages sert aux nouveaux projets. Celui d'un projet vaut pour les heures qu'aucune pièce émise ne compte encore : les autres gardent le leur (`piece_heures.tarif_horaire`, `tarifSql`), y compris sur la FF qui déduit l'acompte et sur une version corrigée. Une étape a donc une ligne par tarif. Un brouillon garde ses prix et prévient, jusqu'à « Reprendre ».
+- Une année passée ne change pas quand un tarif, un prix convenu, un mode de facturation ou l'archivage d'un projet change : la table `conditions` garde ce qui valait à chaque date. Passer par `enregistrerProjet` ou `noterConditions` pour les modifier.
 - Un devis émis ne change plus : une correction est une nouvelle version, qui remplace l'ancienne à son émission. L'accord du client fige le montant accepté.
 - Un devis accepté au forfait est repris ligne par ligne sur la FF, puis compte comme facturé dès qu'une FF émise contient une de ses lignes (`lignes.devis_id`). Rabais et arrondi du devis deviennent des lignes : la somme reprise vaut exactement le montant accepté.
 - Les heures NC sont notées et montrées, jamais facturées ni soustraites.
 - Aucun fichier existant n'est écrasé dans les dossiers de l'entreprise.
 - La structure des données peut changer, mais toute ancienne sauvegarde doit se recharger, complète et juste (voir « Anciennes sauvegardes »).
+
+## Revenir en arrière
+
+`src/noyau/retrait.ts`. Tout document émis peut repasser en brouillon ou être supprimé. `prevoirRetrait` dit à l'écran ce que cela change, ou ce qui l'empêche et quoi faire d'abord.
+
+- Rien n'est à libérer à la main : heures, acomptes, devis, numéros et totaux ne regardent que les pièces émises. Une nouvelle règle doit faire de même.
+- L'ordre est imposé : la FF avant la DA qu'elle déduit, l'avoir avant le retour en brouillon de sa facture, la FF puis la réponse du client avant le devis.
+- Une version corrigée remise en brouillon ne ranime pas l'ancienne : plus rien ne compte jusqu'à la nouvelle émission. La suppression emporte les anciennes versions, les avoirs et la correction en préparation.
+- Les paiements notés sont retirés. Pour seulement remettre une facture à encaisser : `annulerPaiements`.
+- Les copies du PDF sont retirées du projet et de la comptabilité, seulement si le logiciel les a faites : document émis ici (`contenu` rempli), empreinte identique, original intact dans les données, dossier principal actuel. Le PDF d'une facture reprise, un autre fichier et tout ancien dossier principal ne sont jamais touchés. Ce qui échoue est réessayé (`copiesARetirer`), comme les copies en attente. L'original reste dans les données, et le nouveau PDF du même nom va dans un sous-dossier (`archiver`).
+- Avant une suppression, une copie de la base est faite dans `sauvegardes`, sur l'ordinateur seulement. Le contenu supprimé reste aussi dans `journal`.
+- Pour une année passée, l'écran prévient avant et le bilan de cette année le rappelle ensuite.
+- Un projet sans facture ni devis accepté se supprime avec ses heures.
 
 ## Dossiers de l'entreprise
 
@@ -38,7 +54,19 @@ Une nouvelle fonction s'ajoute dans `src/noyau`, puis dans `src/noyau/api.ts` : 
 | Menuiserie | `01_Particuliers\<client>` |
 | Certificat | `00_CECB\<numéro>` ; ses factures dans `00_CECB\F..` |
 
-Le chemin d'un projet est gardé dans `projets.dossier`. Renommer un client ou un projet ne renomme aucun dossier.
+Le chemin d'un projet est gardé dans `projets.dossier`. Renommer un client ou un projet ne renomme aucun dossier. Ce chemin se choisit aussi à la main dans « Modifier » : ce choix reste, tant que le dossier existe dans la racine.
+
+### Reconnaître un dossier
+
+Majuscules, accents, espaces, tirets et forme juridique (SA, Sàrl…) ne comptent pas. Un projet technique se reconnaît aussi à son numéro, même avec deux chiffres inversés si le libellé est le même et qu'aucun autre projet ne le revendique. Dans le doute, aucun dossier n'est choisi.
+
+### Changer de dossier racine
+
+`changerReglages` relie les projets à leurs dossiers dans la nouvelle racine, sans rien créer ni déplacer. La comptabilité et l'Excel de secours suivent s'ils étaient dans l'ancienne. Un projet introuvable dans la nouvelle garde son ancien chemin. `relierDossiers` fait la même recherche au démarrage, pour un dossier renommé. `problemesDossiers` liste dans les réglages ce qui empêcherait de ranger un fichier au bon endroit.
+
+### Copies en attente
+
+L'original d'un PDF est toujours dans les données. Ses copies dans le projet et la comptabilité sont notées en attente dans la même transaction que l'émission (`copiesEnAttente`, dans la table `reglages`), puis rayées une fois faites. `refaireCopies` reprend celles qui restent au démarrage, toutes les dix minutes et quand un dossier est choisi. Un fichier identique n'est pas copié deux fois.
 
 ## Devis
 
@@ -51,7 +79,7 @@ Le chemin d'un projet est gardé dans `projets.dossier`. Renommer un client ou u
 
 - `depenses.paye_le` vide : pas encore payée. Au 31 décembre, ce qui n'est pas payé à cette date est une dette.
 - `src/noyau/bilan.ts` calcule tout à partir des données actuelles, sur les dates des factures (`pieces.date`) et des paiements. Rien n'est figé : seuls le stock, les travaux en cours corrigés, la part privée et les remarques sont gardés (`bilans`).
-- Travaux en cours : une estimation d'après les heures, par projet non archivé.
+- Travaux en cours : une estimation par projet non archivé, calculée comme le reste à facturer mais à la date voulue. À l'heure, les heures qu'aucune FF émise ne compte ; au forfait, les heures au tarif sans dépasser le prix convenu ; dans les deux cas, moins toutes les DA pas encore déduites, à leur montant.
 - Les exports vont dans `Bilans`, à côté de l'Excel de secours, sans remplacer un ancien.
 
 ## Données
@@ -60,7 +88,7 @@ Tout est dans `%APPDATA%\Soft Gestion\donnees` : `gestion.sqlite`, `factures\<an
 
 ### Sauvegardes
 
-`src/noyau/sauvegarde.ts`. À l'ouverture, à la fermeture, toutes les deux heures et à chaque nouveau jour : une copie vérifiée de la base dans `sauvegardes`, puis la même, avec les PDF, dans `Sauvegarde Soft Gestion` du dossier choisi dans les réglages. L'essai utilise `Sauvegarde Soft Gestion (essai)`. On garde 30 jours et la première copie de chaque mois.
+`src/noyau/sauvegarde.ts`. À l'ouverture et à la fermeture du logiciel, ou à l'arrêt de Windows (une sauvegarde qui échoue est réessayée toutes les dix minutes) : une copie vérifiée de la base dans `sauvegardes`, puis la même, avec les PDF, dans `Sauvegarde Soft Gestion` du dossier choisi dans les réglages. L'essai utilise `Sauvegarde Soft Gestion (essai)`. On garde 30 jours et la première copie de chaque mois.
 
 - Une sauvegarde du jour que ce logiciel n'a pas écrite lui-même (autre ordinateur, avant une restauration) est mise de côté, jamais remplacée. `etat-sauvegarde.json` garde son empreinte et la date du dernier succès ou échec.
 - « Réussie » veut dire écrite dans le dossier. Le logiciel ne sait pas si kDrive l'a déjà envoyée en ligne.
@@ -78,7 +106,7 @@ Pour changer la structure :
 
 Si un test échoue, corriger la migration. Les fichiers déjà dans `tests/structures` ne changent jamais ; seule la lecture `relever` s'adapte à une nouvelle structure. Pour vérifier une vraie sauvegarde, sur sa machine et jamais dans GitHub : `SAUVEGARDE=<fichier> npx vitest run tests/anciennes.test.ts`.
 
-**Mode essai** (`src/noyau/essai.ts`) : actif au premier démarrage, jusqu'à « Terminer l'essai » dans les réglages. Le choix est dans `%APPDATA%\Soft Gestion\mode.json`. Pendant l'essai, la base, les PDF, les dossiers créés et l'Excel de secours sont tous dans `test` sur le Bureau. La base de l'essai part d'une copie de la vraie, qui ne change pas. `ctx.essai` porte ce dossier : `lireReglages` y fixe alors `dossiers`, et `dossierEcriture` y remplace le vrai dossier d'un projet repris. Tout nouveau code qui écrit un fichier doit passer par eux.
+**Mode essai** (`src/noyau/essai.ts`) : retiré, un logiciel neuf travaille tout de suite sur les vraies données. Un essai commencé avec une version jusqu'à la 0.2.2 continue après la mise à jour, dans `test` sur le Bureau, avec un bandeau et un seul choix : le terminer. Ses données ne se mélangent jamais aux vraies et restent dans `test`. `essaiEnCours` le reconnaît à sa base et à `%APPDATA%\Soft Gestion\mode.json` (absent : les anciennes versions démarraient en essai). `ctx.essai` porte ce dossier : `lireReglages` y fixe alors `dossiers`, et `dossierEcriture` y remplace le vrai dossier d'un projet repris. Tout code qui écrit un fichier doit passer par eux.
 
 La structure est dans `src/noyau/migrations.ts`. Une version publiée ne se modifie plus : pour changer la structure, ajouter une entrée à la fin de `MIGRATIONS`. Une copie de la base est faite avant chaque changement de structure.
 

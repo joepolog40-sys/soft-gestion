@@ -1,10 +1,10 @@
-import { existsSync, mkdirSync, readdirSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, onTestFinished, test } from 'vitest'
 import type { Contexte } from '../src/noyau/base'
 import { listerClients } from '../src/noyau/clients'
 import { creerDevis, emettreDevis, enregistrerDevis } from '../src/noyau/devis'
-import { choisirMode, enEssai, ouvrirEssai } from '../src/noyau/essai'
+import { essaiEnCours, ouvrirEssai, quitterEssai } from '../src/noyau/essai'
 import { ecrireExcelSecours } from '../src/noyau/excel'
 import { ouvrir } from '../src/noyau/index'
 import { creerPiece } from '../src/noyau/pieces'
@@ -21,15 +21,30 @@ function fermerApres(ctx: Contexte): Contexte {
 
 const tout = (dossier: string) => readdirSync(dossier, { recursive: true }).map(String).sort()
 
-test('le logiciel démarre en essai, et le choix est retenu', () => {
-  const d = join(dossierTemporaire(), 'logiciel')
-  expect(enEssai(d)).toBe(true)
-  choisirMode(d, false)
-  expect(enEssai(d)).toBe(false)
-  choisirMode(d, true)
-  expect(enEssai(d)).toBe(true)
-  writeFileSync(join(d, 'mode.json'), 'abîmé')
-  expect(enEssai(d)).toBe(true)
+test('seul un essai déjà commencé continue, et le terminer est définitif', () => {
+  const base = dossierTemporaire()
+  const [logiciel, essai] = [join(base, 'logiciel'), join(base, 'test')]
+  const mode = join(logiciel, 'mode.json')
+  mkdirSync(logiciel)
+  // Logiciel neuf, ou dossier « test » qui n'a rien à voir : le vrai travail.
+  mkdirSync(essai)
+  expect(essaiEnCours(logiciel, essai)).toBe(false)
+  writeFileSync(mode, '{"essai":true}')
+  expect(essaiEnCours(logiciel, essai)).toBe(false)
+
+  fermerApres(ouvrirEssai(essai, jour)).base.fermer()
+  expect(essaiEnCours(logiciel, essai)).toBe(true)
+  rmSync(mode)
+  expect(essaiEnCours(logiciel, essai)).toBe(true)
+  // Fichier abîmé : l'essai seulement s'il n'y a pas de vraies données.
+  writeFileSync(mode, '')
+  expect(essaiEnCours(logiciel, essai)).toBe(true)
+  fermerApres(ouvrir(join(logiciel, 'donnees'), jour)).base.fermer()
+  expect(essaiEnCours(logiciel, essai)).toBe(false)
+
+  quitterEssai(logiciel)
+  expect(essaiEnCours(logiciel, essai)).toBe(false)
+  expect(readdirSync(logiciel).sort()).toEqual(['donnees', 'mode.json'])
 })
 
 test('un essai n’écrit que dans son dossier, même pour un projet repris avec son vrai dossier', async () => {
@@ -48,7 +63,9 @@ test('un essai n’écrit que dans son dossier, même pour un projet repris avec
   vrai.base.fermer()
   const avant = tout(vrais)
 
-  const ctx = fermerApres(ouvrirEssai(essai, vraies, jour))
+  // L'essai était parti d'une copie des vraies données.
+  cpSync(vraies, join(essai, 'Données'), { recursive: true })
+  const ctx = fermerApres(ouvrirEssai(essai, jour))
   expect(lireReglages(ctx).dossiers).toEqual(dossiersEssai(essai))
   const f = await emettre(ctx, creerPiece(ctx, { projetId: p.id, type: 'FF', inclureHeures: true }).id)
   const d = creerDevis(ctx, { projetId: p.id })
@@ -77,6 +94,6 @@ test('un essai n’écrit que dans son dossier, même pour un projet repris avec
   apres.base.fermer()
 
   // Un essai rouvert continue là où il en était.
-  const suite = fermerApres(ouvrirEssai(essai, vraies, jour))
+  const suite = fermerApres(ouvrirEssai(essai, jour))
   expect(listerClients(suite)).toHaveLength(2)
 })

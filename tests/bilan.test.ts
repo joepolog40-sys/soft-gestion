@@ -8,6 +8,7 @@ import { enregistrerDepense, listerDepenses, supprimerDepense } from '../src/noy
 import { ecrireExcelSecours } from '../src/noyau/excel'
 import { exporterBilan } from '../src/noyau/exportBilan'
 import { corrigerPiece, creerAvoir, creerPiece, enregistrerBrouillon, enregistrerPaiement, lirePieceDetail } from '../src/noyau/pieces'
+import { lireProjetDetail } from '../src/noyau/projets'
 import { client, contexte, dossierTemporaire, emettre, heure, POPPLER, projet, saisie, texte } from './aide'
 
 const depense = (ctx: Contexte, plus: Partial<DepenseSaisie>) => enregistrerDepense(ctx, {
@@ -82,6 +83,39 @@ test('travaux en cours : heures non facturées à la date, moins les acomptes en
   const forfait = projet(ctx, c.id, { numero: '999', mode: 'forfait', montantPrevu: 50000 })
   heure(ctx, { projetId: forfait.id, date: '2026-12-01', heuresC: 9000 })
   expect(lireBilan(ctx, 2026).travaux.find((t) => t.id === forfait.id)?.montantCents).toBe(50000)
+})
+
+test('travaux en cours : à chaque étape, égaux au reste à facturer du projet', async () => {
+  const ctx = contexte()
+  const p = projet(ctx, client(ctx).id)
+  const [e1, e2] = p.etapes.map((e) => e.id) as [number, number]
+  const verifier = (attendu: number) => {
+    expect(lireBilan(ctx, 2026).travauxCents).toBe(attendu)
+    expect(lireProjetDetail(ctx, p.id).aFacturerCents).toBe(attendu)
+  }
+  heure(ctx, { projetId: p.id, etapeId: e1, heuresC: 10000 })
+  heure(ctx, { projetId: p.id, etapeId: e2, heuresC: 4000 })
+  verifier(140000)
+  // Acompte sur les heures d'une étape, avec un rabais de 10 % : la finale le rattrapera.
+  const da = creerPiece(ctx, { type: 'DA', projetId: p.id, base: { sorte: 'heures', etapes: [e1] } })
+  enregistrerBrouillon(ctx, da.id, saisie(da, { rabaisType: 'pourcent', rabaisValeur: 1000 }))
+  verifier(140000)
+  await emettre(ctx, da.id)
+  verifier(50000)
+  // Acompte libre, puis avoir partiel sur le premier.
+  await acompte(ctx, p.id, 20000, '2026-12-01')
+  verifier(30000)
+  const av = creerAvoir(ctx, da.id)
+  enregistrerBrouillon(ctx, av.id, saisie(av, { lignes: [{ ...av.lignes[0]!, prix: 15000 }] }))
+  await emettre(ctx, av.id)
+  verifier(45000)
+  const ff = creerPiece(ctx, { type: 'FF', projetId: p.id, inclureHeures: true })
+  expect(ff.totalCents).toBe(45000)
+  await emettre(ctx, ff.id)
+  verifier(0)
+  // Du travail repris après la finale.
+  heure(ctx, { projetId: p.id, etapeId: e2, heuresC: 1500 })
+  verifier(15000)
 })
 
 test('avoir déduit, correction d’une autre année signalée, saisie à la main et seuil de TVA', async () => {

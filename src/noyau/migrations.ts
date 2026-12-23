@@ -284,4 +284,29 @@ CREATE TABLE bilans (
 ) STRICT;
 `
 
-export const MIGRATIONS: readonly string[] = [V1, V2, V3]
+// Un changement de tarif, de prix convenu ou d'archivage ne vaut que pour la suite : le passé garde ses conditions.
+const V4 = `
+-- Tarifs auxquels ces heures sont comptées sur la pièce. Jusqu'ici, c'étaient toujours ceux du projet.
+ALTER TABLE piece_heures ADD COLUMN tarif_horaire INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE piece_heures ADD COLUMN tarif_deplacement INTEGER NOT NULL DEFAULT 0;
+UPDATE piece_heures SET
+  tarif_horaire = coalesce((SELECT p.tarif_horaire FROM pieces f JOIN projets p ON p.id = f.projet_id WHERE f.id = piece_id), 0),
+  tarif_deplacement = coalesce((SELECT p.tarif_deplacement FROM pieces f JOIN projets p ON p.id = f.projet_id WHERE f.id = piece_id), 0);
+
+-- Conditions d'un projet à partir de ce jour. depuis vide : depuis le début.
+CREATE TABLE conditions (
+  id INTEGER PRIMARY KEY,
+  projet_id INTEGER NOT NULL REFERENCES projets(id) ON DELETE CASCADE,
+  depuis TEXT NOT NULL,
+  mode TEXT NOT NULL CHECK (mode IN ('heures', 'forfait')),
+  tarif_horaire INTEGER NOT NULL,
+  tarif_deplacement INTEGER NOT NULL,
+  montant_prevu INTEGER,
+  archive INTEGER NOT NULL
+) STRICT;
+CREATE UNIQUE INDEX conditions_projet ON conditions(projet_id, depuis);
+INSERT INTO conditions (projet_id, depuis, mode, tarif_horaire, tarif_deplacement, montant_prevu, archive)
+  SELECT id, '', mode, tarif_horaire, tarif_deplacement, montant_prevu, archive FROM projets ORDER BY id;
+`
+
+export const MIGRATIONS: readonly string[] = [V1, V2, V3, V4]

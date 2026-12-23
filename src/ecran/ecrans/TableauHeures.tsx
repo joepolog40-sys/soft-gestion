@@ -64,7 +64,7 @@ export function TableauHeures({ heures, projets, par, projetFixe, vide }: {
                       <td className="attenue">{h.surPieces}</td>
                       <td className="outils">
                         <Bouton discret aria-label="Modifier" title="Modifier" icone={<Pencil size={15} />} onClick={() => setModifiee(h.id)} />
-                        <Bouton discret aria-label="Supprimer" title="Supprimer" disabled={h.verrouillee} icone={<Trash2 size={15} />} onClick={() => setASupprimer(h)} />
+                        <Bouton discret aria-label="Supprimer" title={h.verrouillee ? `Déjà facturées sur ${h.surPieces}. Remettez d'abord la facture finale en brouillon.` : 'Supprimer'} disabled={h.verrouillee} icone={<Trash2 size={15} />} onClick={() => setASupprimer(h)} />
                       </td>
                     </tr>
                   )}

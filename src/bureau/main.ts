@@ -8,7 +8,9 @@ import { creerApi } from '../noyau/api'
 import { ErreurMetier, type Contexte } from '../noyau/base'
 import { cheminPdfDevis, lireDevisDetail } from '../noyau/devis'
 import { ecrireExcelSecours } from '../noyau/excel'
-import { choisirMode, enEssai, ouvrirEssai } from '../noyau/essai'
+import { refaireCopies } from '../noyau/copies'
+import { relierDossiers } from '../noyau/dossiers'
+import { essaiEnCours, ouvrirEssai, quitterEssai } from '../noyau/essai'
 import { exporterBilan } from '../noyau/exportBilan'
 import { ouvrir } from '../noyau/index'
 import { cheminPdf, lirePieceDetail } from '../noyau/pieces'
@@ -37,11 +39,11 @@ let minuterie: NodeJS.Timeout | undefined
 let aEcrire = false
 let ecriture: Promise<void> = Promise.resolve()
 
-const problemes: { excel: string | null; sauvegarde: string | null } = { excel: null, sauvegarde: null }
+const problemes: { excel: string | null; sauvegarde: string | null; copies: string | null } = { excel: null, sauvegarde: null, copies: null }
 
 function signaler(quoi: keyof typeof problemes, texte: string | null): void {
   problemes[quoi] = texte
-  const message = [problemes.sauvegarde, problemes.excel].filter(Boolean).join(' ') || null
+  const message = [problemes.sauvegarde, problemes.copies, problemes.excel].filter(Boolean).join(' ') || null
   if (secours.message === message) return
   secours.message = message
   fenetre?.webContents.send('etat-secours', { ...secours })
@@ -68,7 +70,7 @@ function ecrireExcel(): Promise<void> {
       const code = (e as NodeJS.ErrnoException).code
       signaler('excel', code === 'EBUSY' || code === 'EPERM' || code === 'EACCES'
         ? "L'Excel de secours est ouvert. Il sera mis à jour dès sa fermeture."
-        : `L'Excel de secours n'a pas pu être mis à jour : ${(e as Error).message}`)
+        : e instanceof ErreurMetier ? e.message : `L'Excel de secours n'a pas pu être mis à jour : ${(e as Error).message}`)
       programmerExcel(20_000)
     }
   })
@@ -77,20 +79,26 @@ function ecrireExcel(): Promise<void> {
 
 // ---------------------------------------------------------------- Sauvegardes
 
-const DEUX_HEURES = 2 * 60 * 60 * 1000
-let derniereSauvegarde = { jour: '', quand: 0 }
-
 function sauvegarder(): string[] {
   const echecs = sauvegarderJour(ctx)
-  derniereSauvegarde = { jour: ctx.aujourdhui(), quand: Date.now() }
   signaler('sauvegarde', echecs.join(' ') || null)
   return echecs
 }
 
-/** Si le logiciel reste ouvert : toutes les deux heures, à chaque nouveau jour, et dix minutes après un échec. */
-function surveillerSauvegarde(): void {
+/** Refait les copies de PDF qui n'avaient pas pu être rangées. */
+function rangerEnAttente(): void {
+  try {
+    signaler('copies', refaireCopies(ctx).join(' ') || null)
+  } catch (e) {
+    console.warn(`Copies en attente : ${(e as Error).message}`)
+  }
+}
+
+/** Les sauvegardes se font à l'ouverture et à la fermeture. Entre les deux, seul ce qui a échoué est réessayé. */
+function reessayerRegulierement(): void {
   setInterval(() => {
-    if (problemes.sauvegarde || derniereSauvegarde.jour !== ctx.aujourdhui() || Date.now() - derniereSauvegarde.quand > DEUX_HEURES) sauvegarder()
+    rangerEnAttente()
+    if (problemes.sauvegarde) sauvegarder()
   }, 10 * 60 * 1000)
 }
 
@@ -251,10 +259,10 @@ function creerApiBureau(): Api['bureau'] {
     },
     etatSecours: () => ({ ...secours }),
     essai: () => ctx.essai ?? null,
-    changerMode: async (essai) => {
+    terminerEssai: async () => {
       clearTimeout(minuterie)
       await ecrireExcel()
-      choisirMode(app.getPath('userData'), essai)
+      quitterEssai(app.getPath('userData'))
       // La sauvegarde et la fermeture de la base se font à la sortie du logiciel.
       if (!dossierTest) app.relaunch()
       app.quit()
@@ -307,6 +315,14 @@ function creerFenetre(): void {
     setTimeout(fermer, 3000)
     fenetre?.webContents.send('fermeture')
   })
+  // Windows s'éteint sans passer par la fermeture normale.
+  fenetre.on('session-end', () => {
+    try {
+      sauvegarderJour(ctx)
+    } catch (e) {
+      console.warn(`Sauvegarde à l'arrêt de Windows : ${(e as Error).message}`)
+    }
+  })
   fenetre.on('closed', () => { fenetre = null })
   void fenetre.loadFile(join(__dirname, '../ecran/index.html'))
 }
@@ -315,7 +331,8 @@ function demarrer(): void {
   try {
     const logiciel = app.getPath('userData')
     const vraies = join(logiciel, 'donnees')
-    ctx = enEssai(logiciel) ? ouvrirEssai(join(dossierBureau(), 'test'), vraies) : ouvrir(vraies)
+    const essai = join(dossierBureau(), 'test')
+    ctx = essaiEnCours(logiciel, essai) ? ouvrirEssai(essai) : ouvrir(vraies)
   } catch (e) {
     dialog.showErrorBox('Soft Gestion ne peut pas ouvrir ses données', `${(e as Error).message}\n\nRien n'a été modifié.`)
     app.exit(1)
@@ -326,8 +343,14 @@ function demarrer(): void {
   Menu.setApplicationMenu(null)
   session.defaultSession.setPermissionRequestHandler((_, __, repondreDemande) => repondreDemande(false))
   creerFenetre()
+  try {
+    relierDossiers(ctx)
+  } catch (e) {
+    console.warn(`Dossiers des projets : ${(e as Error).message}`)
+  }
+  rangerEnAttente()
   sauvegarder()
-  surveillerSauvegarde()
+  reessayerRegulierement()
   programmerExcel()
   demarrerMisesAJour()
 }

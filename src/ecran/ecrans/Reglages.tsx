@@ -33,6 +33,7 @@ function Formulaire({ depart }: { depart: TypeReglages }) {
   const [invalides, setInvalides] = useState<Record<string, boolean>>({})
   const { enCours, lancer } = useAction()
   const { donnees: essai } = useDonnees(bureau.essai, [])
+  const { donnees: problemes } = useDonnees(lecture.problemesDossiers, [])
   const mettre = <K extends keyof TypeReglages>(cle: K, plus: Partial<TypeReglages[K]>) => {
     setChange(true)
     setR((x) => ({ ...x, [cle]: typeof x[cle] === 'object' && !Array.isArray(x[cle]) ? { ...(x[cle] as object), ...(plus as object) } : plus }))
@@ -60,7 +61,7 @@ function Formulaire({ depart }: { depart: TypeReglages }) {
       <Entete titre="Réglages">
         <Bouton principal disabled={!change || enCours || Object.values(invalides).some(Boolean)} onClick={() => void enregistrer()}>{change ? 'Enregistrer' : 'Enregistré'}</Bouton>
       </Entete>
-      <Mode essai={essai ?? null} />
+      {essai && <FinEssai essai={essai} />}
       <Sauvegardes essai={Boolean(essai)} />
       <section className="carte"><h2>Entreprise</h2>
         <div className="grille">
@@ -112,9 +113,10 @@ function Formulaire({ depart }: { depart: TypeReglages }) {
         <div className="cases"><label className="case"><input type="checkbox" checked={r.devis.signature} onChange={(e) => mettre('devis', { signature: e.target.checked })} />Place pour « Bon pour accord », date et signature</label></div>
       </section>
       <section className="carte"><h2>Dossiers</h2>
+        {problemes?.map((m) => <p key={m} className="etat rate" role="alert"><TriangleAlert size={16} /><span>{m}</span></p>)}
         {essai && <p>Pendant l'essai, ces dossiers sont fixés dans « test ». Vous choisirez les vrais après l'essai.</p>}
         <div className="grille">
-          {dossier('racine', 'Dossier des clients et projets', 'Les dossiers des nouveaux clients et projets y sont créés. Vide : aucun')}
+          {dossier('racine', 'Dossier des clients et projets', 'Les dossiers des nouveaux clients et projets y sont créés. Si vous le changez, les projets sont reliés à leurs dossiers du nouveau. Vide : aucun')}
           <Champ libelle="Sous-dossiers d'un nouveau projet" aide="Un par ligne" large><textarea rows={4} value={r.sousDossiers.join('\n')} onChange={(e) => mettre('sousDossiers', e.target.value.split('\n'))} /></Champ>
           {dossier('comptabilite', 'Dossier de comptabilité', 'Une copie de chaque facture y va, par année. Vide : 10_Comptabilité du dossier des clients, s’il existe')}
           {dossier('excel', 'Excel de secours', 'Vide : Documents, dossier Soft Gestion')}
@@ -126,23 +128,19 @@ function Formulaire({ depart }: { depart: TypeReglages }) {
   )
 }
 
-function Mode({ essai }: { essai: string | null }) {
+/** Reste d'un essai commencé avec une ancienne version : on peut seulement le terminer. */
+function FinEssai({ essai }: { essai: string }) {
   const [demande, setDemande] = useState(false)
   const { lancer } = useAction()
   return (
-    <section className="carte"><h2>{essai ? 'Mode essai' : 'Essai'}</h2>
-      <p>{essai
-        ? 'Vous travaillez sur une copie. Tout ce que vous créez va dans le dossier « test » du Bureau, rien dans les vrais dossiers.'
-        : 'Pour essayer sans risque, le logiciel peut travailler sur une copie, dans le dossier « test » du Bureau.'}</p>
+    <section className="carte"><h2>Mode essai</h2>
+      <p>Vous travaillez encore sur l'essai commencé avec une ancienne version. Tout ce que vous créez va dans le dossier « test » du Bureau, rien dans les vrais dossiers. Une fois l'essai terminé, ce mode disparaît.</p>
       <div className="boutons gauche">
-        {essai && <Bouton onClick={() => void lancer(() => bureau.ouvrirDossier(essai))}>Ouvrir le dossier « test »</Bouton>}
-        <Bouton onClick={() => setDemande(true)}>{essai ? "Terminer l'essai…" : 'Passer en mode essai…'}</Bouton>
+        <Bouton onClick={() => void lancer(() => bureau.ouvrirDossier(essai))}>Ouvrir le dossier « test »</Bouton>
+        <Bouton onClick={() => setDemande(true)}>Terminer l'essai…</Bouton>
       </div>
-      {demande && <Confirmer titre={essai ? "Terminer l'essai ?" : 'Passer en mode essai ?'} bouton={essai ? "Terminer l'essai" : 'Passer en mode essai'}
-        onNon={() => setDemande(false)} onOui={() => bureau.changerMode(!essai)}
-        texte={<p>{essai
-          ? 'Le logiciel redémarre sur les vraies données, sans rien de ce qui a été créé pendant l’essai. Vous pourrez ensuite supprimer le dossier « test » du Bureau.'
-          : 'Le logiciel redémarre. Il reprend l’essai du dossier « test » s’il existe encore, sinon une nouvelle copie des vraies données.'}</p>} />}
+      {demande && <Confirmer titre="Terminer l'essai ?" bouton="Terminer l'essai" onNon={() => setDemande(false)} onOui={() => bureau.terminerEssai()}
+        texte={<p>Le logiciel redémarre sur les vraies données. Ce que vous avez noté pendant l'essai n'y sera pas : cela reste dans le dossier « test » du Bureau. C'est définitif, on ne peut pas revenir à l'essai.</p>} />}
     </section>
   )
 }
@@ -192,7 +190,7 @@ function Sauvegardes({ essai }: { essai: boolean }) {
   if (!etat) return null
   return (
     <section className="carte"><h2>Sauvegardes</h2>
-      <p>Toutes les données et les PDF sont sauvegardés dans le dossier que vous choisissez, à l'ouverture, à la fermeture et toutes les deux heures.</p>
+      <p>Toutes les données et les PDF sont sauvegardés dans le dossier que vous choisissez, à l'ouverture et à la fermeture du logiciel.</p>
       {etat.dossier ? (
         <div className="sauvegarde">
           <div><span className="libelle">Dossier de sauvegarde</span><strong>{etat.dossier}</strong></div>

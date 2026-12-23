@@ -1,47 +1,39 @@
-// Mode essai : le logiciel travaille sur une copie de ses données, dans un dossier à part.
-// Tout ce qui est créé reste dans ce dossier, et les vraies données ne changent pas.
-import { cpSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+// Mode essai des anciennes versions : le logiciel travaillait sur une copie de ses données, dans un dossier à part.
+// On ne peut plus y entrer. Un essai déjà commencé continue, à part des vraies données, jusqu'à ce qu'on le termine.
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { Base, type Contexte } from './base'
+import type { Contexte } from './base'
 import { NOM_BASE, ouvrir } from './index'
 import { dossiersEssai } from './reglages'
 
 const FICHIER_MODE = 'mode.json'
+const DONNEES = 'Données'
 
-/** Un logiciel jamais réglé sur le vrai travail démarre en essai : c'est le choix sans risque. */
-export function enEssai(dossierLogiciel: string): boolean {
+/** Vrai si un essai est en cours dans ce dossier. */
+export function essaiEnCours(dossierLogiciel: string, essai: string): boolean {
+  if (!existsSync(join(essai, DONNEES, NOM_BASE))) return false
+  const mode = join(dossierLogiciel, FICHIER_MODE)
+  // Les anciennes versions démarraient en essai sans rien noter.
+  if (!existsSync(mode)) return true
   try {
-    return (JSON.parse(readFileSync(join(dossierLogiciel, FICHIER_MODE), 'utf8')) as { essai?: boolean }).essai !== false
+    return (JSON.parse(readFileSync(mode, 'utf8')) as { essai?: boolean }).essai !== false
   } catch {
-    return true
+    // Illisible : les vraies données passent d'abord, s'il y en a.
+    return !existsSync(join(dossierLogiciel, 'donnees', NOM_BASE))
   }
 }
 
-export function choisirMode(dossierLogiciel: string, essai: boolean): void {
+/** Dès lors, le logiciel ouvre les vraies données. Le dossier de l'essai reste en place. */
+export function quitterEssai(dossierLogiciel: string): void {
   mkdirSync(dossierLogiciel, { recursive: true })
-  writeFileSync(join(dossierLogiciel, FICHIER_MODE), JSON.stringify({ essai }))
+  // D'un seul coup : une coupure ici ne doit pas laisser un fichier illisible.
+  const provisoire = join(dossierLogiciel, `${FICHIER_MODE}.tmp`)
+  writeFileSync(provisoire, JSON.stringify({ essai: false }), { flush: true })
+  renameSync(provisoire, join(dossierLogiciel, FICHIER_MODE))
 }
 
-/** Au premier essai, part d'une copie des vraies données s'il y en a. Ensuite, reprend l'essai en cours. */
-export function ouvrirEssai(essai: string, vraies: string, aujourdhui?: () => string): Contexte {
-  const donnees = join(essai, 'Données')
-  const cible = join(donnees, NOM_BASE)
-  if (!existsSync(cible) && existsSync(join(vraies, NOM_BASE))) {
-    mkdirSync(donnees, { recursive: true })
-    const provisoire = `${cible}.copie`
-    rmSync(provisoire, { force: true })
-    const base = new Base(join(vraies, NOM_BASE))
-    try {
-      base.db.prepare('VACUUM INTO ?').run(provisoire)
-    } finally {
-      base.fermer()
-    }
-    for (const pdf of ['factures', 'devis'])
-      if (existsSync(join(vraies, pdf))) cpSync(join(vraies, pdf), join(donnees, pdf), { recursive: true, force: false })
-    // La base vient en dernier : une copie interrompue est refaite au démarrage suivant.
-    renameSync(provisoire, cible)
-  }
+export function ouvrirEssai(essai: string, aujourdhui?: () => string): Contexte {
   const { racine, comptabilite } = dossiersEssai(essai)
   for (const dossier of [racine, comptabilite]) mkdirSync(dossier, { recursive: true })
-  return ouvrir(donnees, aujourdhui, essai)
+  return ouvrir(join(essai, DONNEES), aujourdhui, essai)
 }

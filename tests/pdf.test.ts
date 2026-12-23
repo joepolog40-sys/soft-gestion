@@ -94,7 +94,9 @@ describe.skipIf(!POPPLER)('PDF', () => {
 })
 
 test('les caractères spéciaux restent lisibles et admis par la norme QR', () => {
-  expect(texteImprimable('Łukasz – « bois » ’ œuvre → 日')).toBe('Lukasz – « bois » ’ œuvre ? ?')
+  expect(texteImprimable('Łukasz – « bois » ’ œuvre → 日')).toBe('Lukasz – « bois » ’ œuvre -> ?')
+  // Signes invisibles collés depuis un e-mail.
+  expect(texteImprimable('A\u200bB\u00adC\ufeff\u0007 1\u202f000 ≤ 2\u2028fin')).toBe('ABC 1\u00a0000 <= 2\nfin')
   expect(texteQr('L’œuvre – 1\n2…', 140)).toBe("L'oeuvre - 1 2...")
   expect(texteQr('a'.repeat(200), 140)).toHaveLength(140)
   expect(nomPropre('A/B: "C"? . ')).toBe('A-B- -C--')

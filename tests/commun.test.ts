@@ -63,6 +63,7 @@ describe('dates', () => {
     expect(formaterDate('2026-02-01')).toBe('01.02.2026')
     expect(estDate('2026-02-30')).toBe(false)
     expect(estDate('26-02-03')).toBe(false)
+    expect(['0026-12-01', '1999-12-31', '2200-01-01', '2000-01-01', '2199-12-31'].map(estDate)).toEqual([false, false, false, true, true])
   })
 })
 

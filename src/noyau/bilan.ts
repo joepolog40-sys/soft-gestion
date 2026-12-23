@@ -5,7 +5,8 @@ import { nomPiece, nomProjet } from '../commun/pieces'
 import type { Bilan, BilanSaisi, FactureOuverte, PieceBase, ProjetResume, TravauxProjet } from '../commun/types'
 import { ErreurMetier, noter, type Contexte } from './base'
 import { listerDepenses } from './depenses'
-import { listerProjets } from './projets'
+import { conditionsAu, listerProjets } from './projets'
+import { tarifSql } from './soldes'
 
 // Chiffres de fin d'année, sur les montants facturés. Le logiciel les prépare, il ne donne pas de conseil fiscal.
 
@@ -36,32 +37,40 @@ function ouvertesAu(ctx: Contexte, fin: string): FactureOuverte[] {
 }
 
 /**
- * Travail fait à cette date et pas encore facturé, proposé à partir des heures.
- * À l'heure : les heures qu'aucune pièce émise ne compte, moins les acomptes en montant pas encore déduits.
- * Au forfait sans facture finale : les heures au tarif, sans dépasser le prix convenu, moins les acomptes.
+ * Travail fait à cette date et pas encore facturé, proposé à partir des heures, comme le reste à facturer du projet.
+ * À l'heure : les heures qu'aucune facture finale émise ne compte. Au forfait sans facture finale : les heures au tarif,
+ * sans dépasser le prix convenu. Tarifs, prix convenu et archivage sont ceux de cette date : les changer plus tard ne
+ * change pas une année passée. Toutes les demandes d'acompte pas encore déduites sont retirées à leur montant.
  */
 function travauxAu(ctx: Contexte, projet: ProjetResume, fin: string): number {
+  const c = conditionsAu(ctx, projet.id, fin)
+  if (c.archive) return 0
   const finale = ctx.base.une(
     "SELECT 1 FROM pieces WHERE projet_id = ? AND type = 'FF' AND statut = 'emise' AND date <= ?", projet.id, fin) !== undefined
-  if (projet.mode === 'forfait' && finale) return 0
-  const comptees = projet.mode === 'forfait' ? '' : `AND NOT EXISTS (SELECT 1 FROM piece_heures ph JOIN pieces f ON f.id = ph.piece_id
-    WHERE ph.heure_id = h.id AND ph.facturee = 1 AND f.statut = 'emise' AND f.date <= ?)`
-  const h = ctx.base.une<{ heures: number; deplacement: number }>(`
-    SELECT coalesce(sum(h.heures_c), 0) AS heures, coalesce(sum(h.deplacement), 0) AS deplacement
-    FROM heures h WHERE h.projet_id = ? AND h.date <= ? ${comptees}`, projet.id, fin, ...(comptees ? [fin] : []))!
-  let valeur = totalLigne(h.heures, projet.tarifHoraire) + totalLigne(h.deplacement, projet.tarifDeplacement)
-  if (projet.mode === 'forfait' && projet.convenuCents !== null) valeur = Math.min(valeur, projet.convenuCents)
-  // Au forfait, tous les acomptes couvrent ces heures. À l'heure, ceux qui comptent des heures les ont déjà retirées.
-  return Math.max(0, valeur - acomptesOuverts(ctx, fin, projet.id, projet.mode === 'heures'))
+  if (c.mode === 'forfait' && finale) return 0
+  const h = ctx.base.une<{ heures: number; deplacements: number }>(`
+    SELECT coalesce(sum(h.heures_c * ${tarifSql('tarif_horaire', '?', 'AND f.date <= ?')}), 0) AS heures,
+      coalesce(sum(h.deplacement * ${tarifSql('tarif_deplacement', '?', 'AND f.date <= ?')}), 0) AS deplacements
+    FROM heures h WHERE h.projet_id = ? AND h.date <= ? AND NOT EXISTS (SELECT 1 FROM piece_heures ph JOIN pieces f ON f.id = ph.piece_id
+      WHERE ph.heure_id = h.id AND ph.facturee = 1 AND f.type = 'FF' AND f.statut = 'emise' AND f.date <= ?)`,
+  fin, c.tarifHoraire, fin, c.tarifDeplacement, projet.id, fin, fin)!
+  let valeur = totalLigne(h.heures, 1) + totalLigne(h.deplacements, 1)
+  if (c.mode === 'forfait') {
+    const devis = ctx.base.une<{ n: number | null }>(`SELECT sum(accepte_cents) AS n FROM devis WHERE projet_id = ? AND statut = 'accepte'
+      AND facturation = 'forfait' AND (decide_le IS NULL OR decide_le <= ?)`, projet.id, fin)!.n
+    const convenu = devis === null ? c.montantPrevu : devis + (c.montantPrevu ?? 0)
+    if (convenu !== null) valeur = Math.min(valeur, convenu)
+  }
+  return Math.max(0, valeur - acomptesOuverts(ctx, fin, projet.id))
 }
 
 /** Demandes d'acompte émises, moins leurs avoirs, qu'aucune facture finale émise à cette date ne déduit. */
-function acomptesOuverts(ctx: Contexte, fin: string, projetId?: number, enMontantSeulement = false): number {
+function acomptesOuverts(ctx: Contexte, fin: string, projetId?: number): number {
   return ctx.base.une<{ n: number }>(`
     SELECT coalesce(sum(f.total_cents - (SELECT coalesce(sum(a.total_cents), 0) FROM pieces a
       WHERE a.corrige_id = f.id AND a.type = 'AV' AND a.statut = 'emise' AND a.date <= ?)), 0) AS n
     FROM pieces f WHERE f.type = 'DA' AND f.statut = 'emise' AND f.date <= ?
-      ${projetId === undefined ? '' : 'AND f.projet_id = ?'} ${enMontantSeulement ? 'AND f.base_heures = 0' : ''}
+      ${projetId === undefined ? '' : 'AND f.projet_id = ?'}
       AND NOT EXISTS (SELECT 1 FROM lignes l JOIN pieces ff ON ff.id = l.piece_id
         WHERE l.acompte_id = f.id AND ff.statut = 'emise' AND ff.date <= ?)`,
   fin, fin, ...(projetId === undefined ? [] : [projetId]), fin)!.n
@@ -87,7 +96,6 @@ export function lireBilan(ctx: Contexte, annee: number): Bilan {
   const depensesCents = somme(delAnnee, (d) => d.montant)
   const immobilisationsCents = categories.find((c) => c.categorie === 'immobilisations')!.montantCents
   const travaux: TravauxProjet[] = listerProjets(ctx)
-    .filter((p) => !p.archive)
     .map((p) => ({ id: p.id, nom: nomProjet(p), clientNom: p.clientNom, montantCents: travauxAu(ctx, p, fin) }))
     .filter((p) => p.montantCents > 0)
     .sort((a, b) => b.montantCents - a.montantCents)
@@ -124,6 +132,17 @@ function alertes(ctx: Contexte, annee: number, factureCents: number): string[] {
     WHERE f.statut = 'emise' AND f.type <> 'AV' AND substr(f.date, 1, 4) <> substr(o.date, 1, 4)
       AND (substr(f.date, 1, 4) = ? OR substr(o.date, 1, 4) = ?)`, String(annee), String(annee)))
     messages.push(`${nomPiece(p)}, datée du ${formaterDate(p.date)}, corrige une facture du ${formaterDate(p.avant)} : son montant compte en ${p.date.slice(0, 4)}.`)
+  // Un avoir annulé une autre année rend son montant à l'année de l'avoir.
+  for (const p of ctx.base.toutes<PieceBase & { date: string; annule: string }>(`
+    SELECT f.*, substr(j.quand, 1, 4) AS annule FROM pieces f JOIN journal j ON j.objet = 'piece' AND j.objet_id = f.id AND j.action = 'avoir annulé'
+    WHERE f.type = 'AV' AND f.statut = 'remplacee' AND substr(f.date, 1, 4) = ? AND substr(j.quand, 1, 4) <> ?`, String(annee), String(annee)))
+    messages.push(`${nomPiece(p)}, daté du ${formaterDate(p.date)}, a été annulé en ${p.annule} : le montant facturé en ${annee} a augmenté d'autant.`)
+  // Une facture retirée après la fin de l'année change des chiffres peut-être déjà déclarés.
+  for (const p of ctx.base.toutes<{ nom: string; date: string; action: string; jour: string }>(`
+    SELECT json_extract(detail, '$.nom') AS nom, json_extract(detail, '$.date') AS date, action, substr(quand, 1, 10) AS jour FROM journal
+    WHERE objet = 'piece' AND (action = 'remise en brouillon' OR (action = 'supprimée' AND json_extract(detail, '$.statut') = 'emise'))
+      AND substr(json_extract(detail, '$.date'), 1, 4) = ? AND substr(quand, 1, 4) > ? ORDER BY id`, String(annee), String(annee)))
+    messages.push(`${p.nom}, datée du ${formaterDate(p.date)}, a été ${p.action} le ${formaterDate(p.jour)} : les chiffres de ${annee} ont changé depuis.`)
   const brouillons = ctx.base.une<{ n: number }>(
     "SELECT count(*) AS n FROM pieces WHERE statut = 'brouillon' AND (date IS NULL OR date <= ?)", `${annee}-12-31`)!.n
   if (brouillons && annee <= Number(ctx.aujourdhui().slice(0, 4)))

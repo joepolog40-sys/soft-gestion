@@ -4,11 +4,12 @@ import { formaterCHF, formaterMontant, formaterQuantite, partPourcent } from '..
 import { dateLocale, formaterDate } from '../../commun/dates'
 import { chiffrerDevis, choixRetenus, sectionsDevis, totauxRetenus } from '../../commun/devis'
 import { montantLigne, nomProjet } from '../../commun/pieces'
-import type { ChoixDevis, Controle, DevisDetail, DevisResume, DevisSaisi, LigneDevis, ModeFacturation, TypeProjet } from '../../commun/types'
+import type { ChoixDevis, Controle, DevisDetail, DevisResume, DevisSaisi, LigneDevis, ModeFacturation, SorteRetrait, TypeProjet } from '../../commun/types'
 import { bureau, ecriture, lecture, useDonnees } from '../api'
 import { Apercu, LigneArrondi, LigneRabais, Partage, useBrouillon } from '../brouillon'
 import { Bouton, Champ, ChampEntier, ChampMontant, ChampQuantite, Choix, Confirmer, Entete, EtatDevis, Modale, TableauDevis, Texte, TYPES_PROJET, useAction } from '../composants'
 import { useNavigation } from '../navigation'
+import { Retrait } from '../retrait'
 import { FormulaireClient, NOUVEAU_CLIENT } from './Clients'
 
 const FILTRES = {
@@ -136,7 +137,7 @@ function Brouillon({ d }: { d: DevisDetail }) {
         <Bouton discret icone={<Trash2 size={16} />} onClick={() => setSuppression(true)}>Supprimer</Bouton>
         <Bouton principal icone={<Send size={16} />} disabled={enCours || illisible} onClick={() => void verifier()}>Émettre…</Bouton>
       </Entete>
-      {d.corrige && <p className="bandeau">Cette version remplacera {d.corrige.nom} dès qu'elle sera émise.</p>}
+      {d.corrige && <p className="bandeau">{d.corrige.statut === 'remplace' ? `${d.corrige.nom} n'est plus valable.` : `Cette version remplacera ${d.corrige.nom} dès qu'elle sera émise.`}</p>}
       {probleme && <p className="bandeau erreur" role="alert">Pas encore enregistré : {probleme}</p>}
 
       <section className="carte">
@@ -223,8 +224,8 @@ function Brouillon({ d }: { d: DevisDetail }) {
 
       {controle && <DialogueEmission d={d} date={b.date} total={t.total} aPartirDe={variantes.length > 1} controle={controle} emettre={emettre} onFermer={() => setControle(null)} />}
       {suppression && <Confirmer titre="Supprimer ce brouillon ?" danger bouton="Supprimer" onNon={() => setSuppression(false)}
-        texte={<p>{d.nom} n'a pas été émis{d.corrigeId === null && ' et son numéro redevient libre'}.</p>}
-        onOui={async () => { brouillon.abandonner(); await ecriture.supprimerDevis(d.id); nav.retour() }} />}
+        texte={<p>{d.nom} n'est pas émis{d.corrigeId === null && ' et son numéro redevient libre'}.{d.corrige?.statut === 'remplace' && ` L'ancienne version, ${d.corrige.nom}, est supprimée aussi.`}</p>}
+        onOui={async () => { brouillon.abandonner(); const a = await ecriture.supprimerDevis(d.id); nav.quitterSupprime(['Brouillon supprimé.', ...a].join(' '), a.length > 0) }} />}
     </>} />
   )
 }
@@ -259,6 +260,7 @@ function Emis({ d }: { d: DevisDetail }) {
   const jour = dateLocale(new Date())
   const { enCours, lancer } = useAction()
   const [ouvert, setOuvert] = useState<'accepter' | 'refuser' | 'rouvrir' | 'corriger' | 'dupliquer' | null>(null)
+  const [retrait, setRetrait] = useState<SorteRetrait | null>(null)
   const aller = (action: () => Promise<DevisDetail>) => async () => { const n = await action(); setOuvert(null); nav.aller({ ecran: 'devis', id: n.id }) }
   const retenus = choixRetenus(d.lignes)
   const choisis = sectionsDevis(d.lignes).filter((s) => s.index !== null && retenus.has(s.index)).map((s) => s.nom)
@@ -313,6 +315,16 @@ function Emis({ d }: { d: DevisDetail }) {
           <Bouton icone={<Copy size={16} />} onClick={() => setOuvert('dupliquer')}>Copier vers un nouveau devis</Bouton>
         </div>
       </section>
+      {d.statut !== 'remplace' && (
+        <section className="carte">
+          <h2>Une erreur ?</h2>
+          <div className="boutons gauche">
+            <Bouton onClick={() => setRetrait('brouillon')}>Remettre en brouillon</Bouton>
+            <Bouton icone={<Trash2 size={16} />} onClick={() => setRetrait('suppression')}>Supprimer</Bouton>
+          </div>
+        </section>
+      )}
+      {retrait && <Retrait objet="devis" id={d.id} nom={d.nom} sorte={retrait} onFermer={() => setRetrait(null)} />}
 
       {ouvert === 'accepter' && <Acceptation d={d} onFermer={() => setOuvert(null)} />}
       {ouvert === 'refuser' && <Confirmer titre={`${d.nom} est refusé ?`} bouton="Noter le refus" onNon={() => setOuvert(null)} onOui={async () => { await ecriture.refuserDevis(d.id, jour); setOuvert(null) }}

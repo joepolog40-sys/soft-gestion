@@ -11,6 +11,7 @@ import type { Client, LigneDevis, ModeFacturation, Projet, Reglages, TypeProjet 
 import type { ModeArrondi } from '../commun/argent'
 import { ErreurMetier, noter, type Contexte } from './base'
 import { ecrireSansEcraser, nomPropre } from './fichiers'
+import { noterConditions } from './projets'
 import { enregistrerReglages, lireReglages } from './reglages'
 
 export const FORMAT_REPRISE = 'soft-gestion-reprise'
@@ -136,12 +137,11 @@ export function reprendre(ctx: Contexte, texte: string): BilanReprise {
   const verifier = (condition: boolean, cle: string, quoi: string) => {
     if (!condition) throw new ErreurMetier(`Fichier incohérent : ${quoi} (${cle}).`)
   }
-  function ajouter<T extends Repris>(table: Table, liste: T[], action: (x: T) => number): void {
+  function ajouter<T extends Repris>(table: Table, liste: T[], action: (x: T) => number | null): void {
     for (const x of liste) {
       verifier(Boolean(x.cle), x.source, 'une clé manque')
       if (chercher(table, x.cle) !== undefined) { presents++; continue }
-      action(x)
-      ajoutes[table]++
+      if (action(x) !== null) ajoutes[table]++
     }
   }
   const garderPdf = (sorte: 'factures' | 'devis', annee: string, nom: string, base64: string | undefined) => {
@@ -170,6 +170,7 @@ export function reprendre(ctx: Contexte, texte: string): BilanReprise {
           objet: p.objet ?? '', reference: p.reference ?? '', type: p.type, mode: p.mode, tarifHoraire: p.tarifHoraire,
           tarifDeplacement: p.tarifDeplacement, notes: p.notes ?? '', archive: p.archive ?? false, source: p.source, cleImport: p.cle,
         })
+        noterConditions(ctx, id, '')
         p.etapes.forEach((nom, position) => ctx.base.inserer('etapes', { projetId: id, position, nom }))
         return id
       })
@@ -224,16 +225,21 @@ export function reprendre(ctx: Contexte, texte: string): BilanReprise {
           origine: l.acompte ? 'acompte' : 'libre', acompteId: l.acompte ? trouver('pieces', l.acompte, p.cle) : null,
         }))
         for (const cle of p.heures) ctx.base.executer(`
-          INSERT INTO piece_heures (piece_id, heure_id, facturee, date, etape_id, description, heures_c, heures_nc, trajet, deplacement)
-          SELECT ?, id, 1, date, etape_id, description, heures_c, heures_nc, trajet, deplacement FROM heures WHERE id = ?`,
+          INSERT INTO piece_heures (piece_id, heure_id, facturee, date, etape_id, description, heures_c, heures_nc, trajet, deplacement, tarif_horaire, tarif_deplacement)
+          SELECT ?, h.id, 1, date, etape_id, description, heures_c, heures_nc, trajet, deplacement,
+            coalesce(p.tarif_horaire, 0), coalesce(p.tarif_deplacement, 0)
+          FROM heures h LEFT JOIN projets p ON p.id = h.projet_id WHERE h.id = ?`,
         id, trouver('heures', cle, p.cle))
         return id
       })
 
       ajouter('paiements', f.paiements, (v) => {
         verifier(v.date === null || estDate(v.date), v.cle, "la date d'un paiement n'est pas valable")
+        const pieceId = trouver('pieces', v.piece, v.cle)
+        // Facture remise en brouillon depuis : le paiement se note après sa nouvelle émission.
+        if (ctx.base.une("SELECT 1 FROM pieces WHERE id = ? AND statut <> 'emise'", pieceId)) return null
         return ctx.base.inserer('paiements', {
-          pieceId: trouver('pieces', v.piece, v.cle), date: v.date, montant: v.montant, note: v.note, source: v.source, cleImport: v.cle,
+          pieceId, date: v.date, montant: v.montant, note: v.note, source: v.source, cleImport: v.cle,
         })
       })
       noter(ctx, 'reprise', 0, 'données reprises', { ajoutes, presents })

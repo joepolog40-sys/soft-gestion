@@ -4,7 +4,9 @@ import { describe, expect, onTestFinished, test } from 'vitest'
 import { Base, type Contexte } from '../src/noyau/base'
 import { ouvrir } from '../src/noyau/index'
 import { MIGRATIONS } from '../src/noyau/migrations'
-import { creerPiece } from '../src/noyau/pieces'
+import { creerPiece, listerPieces, lirePieceDetail } from '../src/noyau/pieces'
+import { listerHeures } from '../src/noyau/heures'
+import { prevoirRetrait, remettreEnBrouillon, supprimerBrouillon, supprimerEmise } from '../src/noyau/retrait'
 import { choisirDossierSauvegarde, listerSauvegardes, restaurer, sauvegarderJour } from '../src/noyau/sauvegarde'
 import { AUJOURDHUI, contexte, dossierTemporaire, emettre } from './aide'
 import { DOSSIER, figer, importer, lire, relever } from './figer'
@@ -79,6 +81,36 @@ describe.each(VERSIONS)('une sauvegarde de la structure %i', (version) => {
     const autre = contexte()
     restaurer(autre, listerSauvegardes(relu).find((s) => s.lieu === 'dossier')!.chemin)
     expect(relever(rouvrir(autre.dossier))).toEqual(avant)
+  })
+
+  test('chaque facture émise à l’époque peut être remise en brouillon ou supprimée', () => {
+    const { chemin } = sauvegarde()
+    const ctx = contexte()
+    restaurer(ctx, chemin)
+    const relu = rouvrir(ctx.dossier)
+    const heures = listerHeures(relu, {}).length
+    let retirees = 0
+    // Dans l'ordre que le logiciel indique : ce qui est retenu attend que le reste soit parti.
+    for (let encore = true; encore;) {
+      encore = false
+      for (const p of listerPieces(relu)) {
+        if (!relu.base.une('SELECT 1 FROM pieces WHERE id = ?', p.id)) continue
+        if (p.statut === 'brouillon') supprimerBrouillon(relu, p.id)
+        else if (prevoirRetrait(relu, p.id, 'suppression').empeche) continue
+        else if (retirees % 2 || prevoirRetrait(relu, p.id, 'brouillon').empeche) supprimerEmise(relu, p.id)
+        else {
+          remettreEnBrouillon(relu, p.id)
+          expect(lirePieceDetail(relu, p.id).totalCents).toBe(p.totalCents)
+        }
+        retirees++
+        encore = true
+      }
+    }
+    expect(retirees).toBeGreaterThan(0)
+    expect(listerPieces(relu)).toEqual([])
+    expect(relu.base.toutes('SELECT * FROM paiements')).toEqual([])
+    expect(listerHeures(relu, {})).toHaveLength(heures)
+    expect(relu.base.toutes('PRAGMA foreign_key_check')).toEqual([])
   })
 })
 

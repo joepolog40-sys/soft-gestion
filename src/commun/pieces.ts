@@ -19,6 +19,13 @@ interface APayer {
   arrondi: ModeArrondi
 }
 
+/** Le plus grand montant admis par un bulletin QR : 999 999 999,99. */
+export const MONTANT_MAX = 99_999_999_999
+
+/** Vrai si la quantité, le prix et leur produit se calculent sans perte. */
+export const ligneLisible = (l: { quantite: number; prix: number }): boolean =>
+  Number.isSafeInteger(l.quantite) && Number.isSafeInteger(l.prix) && Number.isSafeInteger(l.quantite * l.prix)
+
 export const montantLigne = (l: Pick<Ligne, 'type' | 'quantite' | 'prix'>): number =>
   l.type === 'titre' ? 0 : totalLigne(l.quantite, l.prix)
 

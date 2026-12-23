@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron, expect, test as base, type ElectronApplication, type Page } from '@playwright/test'
@@ -9,12 +9,15 @@ interface Logiciel { dossier: string; page: Page; appli: ElectronApplication; re
 
 const PHOTOS = process.env.PHOTOS
 
-const test = base.extend<{ l: Logiciel; neuf: boolean }>({
-  /** `true` : jamais ouvert, donc en mode essai. */
-  neuf: [false, { option: true }],
-  l: async ({ neuf }, utiliser) => {
+const test = base.extend<{ l: Logiciel; enEssai: boolean }>({
+  /** `true` : une ancienne version a laissé un essai en cours. */
+  enEssai: [false, { option: true }],
+  l: async ({ enEssai }, utiliser) => {
     const dossier = mkdtempSync(join(tmpdir(), 'soft-gestion-'))
-    if (!neuf) writeFileSync(join(dossier, 'mode.json'), '{"essai":false}')
+    if (enEssai) {
+      mkdirSync(join(dossier, 'Bureau', 'test', 'Données'), { recursive: true })
+      writeFileSync(join(dossier, 'Bureau', 'test', 'Données', 'gestion.sqlite'), '')
+    }
     const erreurs: string[] = []
     const lancer = async () => {
       // Sur GitHub, le programme testé est celui qui vient d'être installé dans Program Files.
@@ -241,6 +244,87 @@ test('au forfait, correction et avoir', async ({ l }) => {
   await expect(total(page)).toHaveText(/6.500,00.CHF/)
 })
 
+test('revenir en arrière : à encaisser, en brouillon, ou supprimé', async ({ l }) => {
+  const { page } = l
+  const dialogue = page.getByRole('dialog')
+  const confirmer = async (ouvrir: string, bouton: string) => {
+    await page.getByRole('button', { name: ouvrir, exact: true }).click()
+    await expect(dialogue.getByRole('button', { name: bouton, exact: true })).toBeVisible()
+    await affiche(page)
+    await dialogue.getByRole('button', { name: bouton, exact: true }).click()
+    await expect(dialogue).toHaveCount(0)
+  }
+  const projet = () => page.getByRole('button', { name: /^12345/ }).click()
+  const pieces = page.locator('section', { has: page.getByRole('heading', { name: 'Facturation' }) })
+  const acompte = async (nom: string) => {
+    await page.getByRole('button', { name: "Demande d'acompte" }).click()
+    await page.getByRole('button', { name: "Préparer l'acompte" }).click()
+    await emettre(page, nom)
+  }
+  await regler(page)
+  await creerProjet(page)
+  await noterHeures(page, { comptees: '4', etape: '1. Validation plans' })
+  await acompte('F77 DA1')
+  await projet()
+  await noterHeures(page, { comptees: '3', etape: '2. Production' })
+  await acompte('F77 DA2')
+
+  // L'acompte émis par erreur disparaît, et son montant redevient à facturer.
+  await page.getByRole('button', { name: 'Supprimer', exact: true }).click()
+  await expect(dialogue.getByText(/F77 DA2, 300,00.CHF, ne compte plus/)).toBeVisible()
+  await photo(page, 'supprimer-acompte')
+  await affiche(page)
+  await dialogue.getByRole('button', { name: 'Supprimer', exact: true }).click()
+  await expect(page.getByText('F77 DA2 : supprimé.')).toBeVisible()
+  await expect(page.locator('.reste strong')).toHaveText(/300,00.CHF/)
+  await expect(pieces.getByText('F77 DA2')).toHaveCount(0)
+
+  // Facture finale payée, puis remise à encaisser, puis en brouillon.
+  await page.getByRole('button', { name: 'Facture finale' }).click()
+  await emettre(page, 'F77 FF')
+  await page.getByRole('button', { name: 'Marquer payée' }).click()
+  await expect(page.getByText('Rien à recevoir.')).toBeVisible()
+  await photo(page, 'payee-une-erreur')
+  await confirmer('Remettre à encaisser', 'Remettre à encaisser')
+  await expect(page.getByLabel('Montant (CHF)')).toHaveValue('300,00')
+
+  // L'acompte est retenu par la facture finale : le logiciel dit quoi faire.
+  await projet()
+  await pieces.getByText('F77 DA1').click()
+  await page.getByRole('button', { name: 'Supprimer', exact: true }).click()
+  await expect(dialogue.getByText("Remettez d'abord F77 FF en brouillon, ou supprimez-la.")).toBeVisible()
+  await photo(page, 'pas-possible')
+  await affiche(page)
+  await dialogue.getByRole('button', { name: 'Fermer' }).last().click()
+  await projet()
+  await pieces.getByText('F77 FF').click()
+  await confirmer('Remettre en brouillon', 'Remettre en brouillon')
+  await expect(page.getByRole('button', { name: 'Émettre…' })).toBeVisible()
+  await expect(page.locator('.bandeau')).toHaveCount(0)
+  await page.getByLabel('Prix').last().fill('110')
+  await emettre(page, 'F77 FF')
+  await confirmer('Supprimer', 'Supprimer')
+
+  // Le projet dit ce qui le retient, puis s'en va avec ses heures. Le client aussi.
+  await page.getByRole('button', { name: 'Supprimer', exact: true }).first().click()
+  await expect(dialogue.getByText(/a 1 facture ou acompte\. Ouvrez-les/)).toBeVisible()
+  await affiche(page)
+  await dialogue.getByRole('button', { name: 'Fermer' }).last().click()
+  await pieces.getByText('F77 DA1').click()
+  await confirmer('Supprimer', 'Supprimer')
+  await expect(page.locator('.reste strong')).toHaveText(/700,00.CHF/)
+  await page.getByRole('button', { name: 'Supprimer', exact: true }).first().click()
+  await expect(dialogue.getByText('7 h notées')).toBeVisible()
+  await affiche(page)
+  await dialogue.getByRole('button', { name: 'Supprimer', exact: true }).click()
+  await expect(page.getByRole('cell', { name: /12345/ })).toHaveCount(0)
+  await menu(page, 'Clients')
+  await page.getByRole('cell', { name: 'Menuiserie Inventée SA' }).click()
+  await confirmer('Supprimer', 'Supprimer')
+  await expect(page.getByRole('cell', { name: 'Menuiserie Inventée SA' })).toHaveCount(0)
+  expect(readdirSync(join(l.dossier, 'donnees', 'sauvegardes')).length).toBeGreaterThan(0)
+})
+
 test('la saisie est protégée : frappe en cours, nombre illisible, facture incomplète', async ({ l }) => {
   let { page } = l
   await creerProjet(page)
@@ -340,6 +424,75 @@ test('les dossiers des nouveaux clients et projets sont créés', async ({ l }) 
   await expect(page.getByRole('button', { name: 'Ouvrir le dossier' })).toBeVisible()
 })
 
+test('passage à un dossier principal tout neuf, avec les projets en cours copiés', async ({ l }) => {
+  let { page } = l
+  const ancienne = join(l.dossier, 'Ancien dossier')
+  const neuve = join(l.dossier, 'Dossier neuf')
+  for (const d of [ancienne, neuve]) mkdirSync(join(d, '10_Comptabilité'), { recursive: true })
+  const reglerRacine = async (chemin: string) => {
+    await menu(page, 'Réglages')
+    await page.getByLabel('Dossier des clients et projets').fill(chemin)
+    await page.getByRole('button', { name: 'Enregistrer', exact: true }).click()
+    await expect(page.getByText('Réglages enregistrés.')).toBeVisible()
+  }
+  await regler(page)
+  await reglerRacine(ancienne)
+  await creerProjet(page)
+  const [projet] = readdirSync(join(ancienne, '01_Menuiserie Inventée SA'))
+
+  // Le projet est copié dans une entreprise écrite en un mot, avec deux chiffres inversés. L'ancien dossier devient une archive.
+  const copie = join(neuve, '01_MenuiserieInventée', projet!.replace('12345', '12354'))
+  cpSync(join(ancienne, '01_Menuiserie Inventée SA', projet!), copie, { recursive: true })
+  renameSync(ancienne, join(l.dossier, 'Archive'))
+  page = await l.relancer()
+  await menu(page, 'Réglages')
+  await expect(page.getByRole('alert').getByText(`Le dossier des clients et projets est introuvable : ${ancienne}`)).toBeVisible()
+  await photo(page, 'dossier-introuvable')
+  await reglerRacine(neuve)
+  await expect(page.getByRole('alert')).toHaveCount(0)
+
+  const facturer = async (nom: string) => {
+    await menu(page, 'Projets')
+    await page.getByRole('row', { name: /12345/ }).click()
+    await page.getByRole('button', { name: "Demande d'acompte" }).click()
+    const d = page.getByRole('dialog')
+    await d.getByRole('radio', { name: 'Montant ou pourcentage' }).click()
+    await d.getByLabel('Montant (CHF)').fill('500')
+    await d.getByRole('button', { name: "Préparer l'acompte" }).click()
+    await emettre(page, nom)
+  }
+  await facturer('F77 DA1')
+  expect(readdirSync(join(copie, 'F77'))).toEqual(['DA1_F77.pdf'])
+  expect(readdirSync(join(neuve, '10_Comptabilité', String(new Date().getFullYear())))).toHaveLength(1)
+  expect(readdirSync(neuve).sort()).toEqual(['01_MenuiserieInventée', '10_Comptabilité'])
+  expect(existsSync(ancienne)).toBe(false)
+
+  // Un dossier au nom sans rapport se choisit à la main, et ce choix tient après un redémarrage.
+  const choisi = join(neuve, '01_MenuiserieInventée', 'Chantier du lac')
+  mkdirSync(choisi)
+  await l.appli.evaluate(({ dialog }, c) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [c] }) }, choisi)
+  await menu(page, 'Projets')
+  await page.getByRole('row', { name: /12345/ }).click()
+  await page.getByRole('button', { name: 'Modifier' }).click()
+  const m = page.getByRole('dialog', { name: 'Modifier le projet' })
+  await m.getByRole('button', { name: 'Choisir…' }).click()
+  await expect(m.getByLabel('Dossier du projet')).toHaveValue(choisi)
+  await m.getByRole('button', { name: 'Enregistrer' }).click()
+  await expect(m).toHaveCount(0)
+  page = await l.relancer()
+  await facturer('F77 DA2')
+  expect(readdirSync(join(choisi, 'F77'))).toEqual(['DA2_F77.pdf'])
+  expect(readdirSync(join(copie, 'F77'))).toHaveLength(1)
+})
+
+test('l’arrêt de Windows fait aussi la sauvegarde', async ({ l }) => {
+  const sauvegardes = join(l.dossier, 'donnees', 'sauvegardes')
+  await expect.poll(() => (existsSync(sauvegardes) ? readdirSync(sauvegardes).filter((n) => n.endsWith('.sqlite')).length : 0)).toBe(1)
+  rmSync(sauvegardes, { recursive: true })
+  await l.appli.evaluate(({ BrowserWindow }) => { (BrowserWindow.getAllWindows()[0] as Electron.BrowserWindow).emit('session-end') })
+  expect(readdirSync(sauvegardes)).toHaveLength(1)
+})
+
 test('du devis à la facture finale sans rien retaper', async ({ l }) => {
   const { page } = l
   await regler(page)
@@ -423,13 +576,22 @@ test('du devis à la facture finale sans rien retaper', async ({ l }) => {
   await expect(page.getByLabel('Titre', { exact: true }).first()).toHaveValue('Façades en chêne massif')
 })
 
-test.describe('mode essai', () => {
-  test.use({ neuf: true })
+test('un logiciel neuf travaille sur les vraies données, sans mode essai', async ({ l }) => {
+  const { page } = l
+  await menu(page, 'Réglages')
+  await expect(page.getByRole('textbox', { name: 'Dossier des clients et projets' })).toBeEnabled()
+  await expect(page.getByText(/essai/i)).toHaveCount(0)
+  expect(existsSync(join(l.dossier, 'donnees', 'gestion.sqlite'))).toBe(true)
+  expect(existsSync(join(l.dossier, 'Bureau'))).toBe(false)
+})
 
-  test('un logiciel neuf range tout dans « test » sur le Bureau, puis repart de zéro', async ({ l }) => {
+test.describe('essai commencé avec une ancienne version', () => {
+  test.use({ enEssai: true })
+
+  test('il continue dans « test » sur le Bureau, puis se termine pour de bon', async ({ l }) => {
     let { page } = l
     const essai = join(l.dossier, 'Bureau', 'test')
-    await expect(page.getByText('Mode essai')).toBeVisible()
+    await expect(page.getByRole('navigation').getByText('Mode essai')).toBeVisible()
     await regler(page)
     await expect(page.getByRole('textbox', { name: 'Dossier des clients et projets' })).toBeDisabled()
     await photo(page, 'essai-reglages')

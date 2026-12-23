@@ -87,7 +87,7 @@ export function enregistrerHeure(ctx: Contexte, saisie: HeureSaisie): Heure {
     const change = avant.projetId !== valeurs.projetId || avant.heuresC !== valeurs.heuresC || avant.deplacement !== valeurs.deplacement
     const facture = change ? factureFinale(ctx, saisie.id) : null
     if (facture)
-      throw new ErreurMetier(`Ces heures sont déjà facturées sur ${facture}. Ajoutez une nouvelle ligne, ou corrigez la facture.`)
+      throw new ErreurMetier(`Ces heures sont déjà facturées sur ${facture}. Ajoutez une nouvelle ligne, ou remettez d'abord la facture en brouillon.`)
     ctx.base.modifier('heures', saisie.id, valeurs)
     return lireHeure(ctx, saisie.id)
   }
@@ -97,7 +97,7 @@ export function enregistrerHeure(ctx: Contexte, saisie: HeureSaisie): Heure {
 export function supprimerHeure(ctx: Contexte, id: number): void {
   const h = lireHeure(ctx, id)
   const facture = factureFinale(ctx, id)
-  if (facture) throw new ErreurMetier(`Ces heures sont déjà facturées sur ${facture} et ne peuvent plus être supprimées.`)
+  if (facture) throw new ErreurMetier(`Ces heures sont déjà facturées sur ${facture}. Remettez d'abord la facture en brouillon pour les supprimer.`)
   ctx.base.executer('DELETE FROM heures WHERE id = ?', id)
   noter(ctx, 'heure', id, 'supprimée', h)
 }

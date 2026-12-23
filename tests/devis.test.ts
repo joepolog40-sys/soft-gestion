@@ -8,13 +8,14 @@ import { Base, type Contexte } from '../src/noyau/base'
 import { supprimerClient } from '../src/noyau/clients'
 import {
   accepterDevis, cheminPdfDevis, controlerDevis, corrigerDevis, creerDevis, dupliquerDevis, emettreDevis, enregistrerDevis, lireDevisDetail,
-  listerDevis, pdfDeDevis, prochainNumeroDevis, refuserDevis, rouvrirDevis, supprimerDevis,
+  listerDevis, pdfDeDevis, prochainNumeroDevis, refuserDevis, rouvrirDevis,
 } from '../src/noyau/devis'
 import { ouvrir, NOM_BASE } from '../src/noyau/index'
 import { MIGRATIONS } from '../src/noyau/migrations'
 import { actualiserBrouillon, controlerPiece, corrigerPiece, creerPiece, enregistrerBrouillon, lirePieceDetail } from '../src/noyau/pieces'
 import { enregistrerProjet, lireProjetDetail, supprimerProjet } from '../src/noyau/projets'
 import { enregistrerReglages } from '../src/noyau/reglages'
+import { supprimerDevis } from '../src/noyau/retrait'
 import { AUJOURDHUI, POPPLER, REGLAGES_TEST, client, contexte, dossierTemporaire, emettre, heure, projet, saisie, texte } from './aide'
 
 const ligne = (description: string, quantite: number, prix: number, unite = 'pc'): LigneDevis =>

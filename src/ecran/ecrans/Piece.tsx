@@ -3,11 +3,12 @@ import { useEffect, useState } from 'react'
 import { formaterCHF, formaterMontant, formaterQuantite } from '../../commun/argent'
 import { dateLocale, formaterDate } from '../../commun/dates'
 import { calculerTotaux, montantLigne } from '../../commun/pieces'
-import type { BrouillonSaisi, Controle, Ligne, PieceDetail } from '../../commun/types'
+import type { BrouillonSaisi, Controle, Ligne, PieceDetail, SorteRetrait } from '../../commun/types'
 import { bureau, ecriture, lecture, useDonnees } from '../api'
 import { Apercu, LigneArrondi, LigneRabais, Partage, useBrouillon } from '../brouillon'
 import { Bouton, Champ, ChampEntier, ChampMontant, ChampQuantite, Confirmer, Entete, Etat, Modale, Texte, useAction } from '../composants'
 import { useNavigation } from '../navigation'
+import { Retrait } from '../retrait'
 
 export function Piece({ id }: { id: number }) {
   const { donnees: p, erreur } = useDonnees(() => lecture.piece(id), [id])
@@ -64,7 +65,7 @@ function Brouillon({ p }: { p: PieceDetail }) {
         <Bouton discret icone={<Trash2 size={16} />} onClick={() => setSuppression(true)}>Supprimer</Bouton>
         <Bouton principal icone={<Send size={16} />} disabled={enCours || illisible} onClick={() => void verifier()}>Émettre…</Bouton>
       </Entete>
-      {p.corrige && !estAvoir && <p className="bandeau">Cette version remplacera {p.corrige.nom} dès qu'elle sera émise.</p>}
+      {p.corrige && !estAvoir && <p className="bandeau">{p.corrige.statut === 'emise' ? `Cette version remplacera ${p.corrige.nom} dès qu'elle sera émise.` : `${p.corrige.nom} n'est plus valable : rien ne compte jusqu'à l'émission de cette version.`}</p>}
       {probleme && <p className="bandeau erreur" role="alert">Pas encore enregistré : {probleme}</p>}
       {p.aActualiser.length > 0 && (
         <div className="bandeau attention">
@@ -150,8 +151,8 @@ function Brouillon({ p }: { p: PieceDetail }) {
 
       {controle && <DialogueEmission p={p} total={t.total} date={b.date} controle={controle} emettre={emettre} onFermer={() => setControle(null)} />}
       {suppression && <Confirmer titre="Supprimer ce brouillon ?" danger bouton="Supprimer" onNon={() => setSuppression(false)}
-        texte={<p>{p.nom} n'a pas été émise. Les heures du projet restent en place{p.corrigeId === null && ' et le numéro redevient libre'}.</p>}
-        onOui={async () => { brouillon.abandonner(); await ecriture.supprimerBrouillon(p.id); nav.retour() }} />}
+        texte={<p>{p.nom} n'est pas émise. Les heures du projet restent en place{p.corrigeId === null && ' et le numéro redevient libre'}.{p.corrige?.statut === 'remplacee' && ` L'ancienne version, ${p.corrige.nom}, est supprimée aussi.`}</p>}
+        onOui={async () => { brouillon.abandonner(); const a = await ecriture.supprimerBrouillon(p.id); nav.quitterSupprime(['Brouillon supprimé.', ...a].join(' '), a.length > 0) }} />}
     </>} />
   )
 }
@@ -170,7 +171,7 @@ function DialogueEmission({ p, total, date, controle, emettre, onFermer }: { p: 
         <>
           <p className="resume">{p.clientNom}<br /><strong>{formaterCHF(total)}</strong>, datée du {formaterDate(date ?? dateLocale(new Date()))}</p>
           {controle.avertissements.length > 0 && <><p>À vérifier avant de continuer :</p><ul className="points attention">{controle.avertissements.map((m) => <li key={m}>{m}</li>)}</ul></>}
-          <p className="aide">Le montant, la date et le décompte d'heures seront figés. Une erreur se corrige ensuite par une nouvelle version ou un avoir.</p>
+          <p className="aide">Le montant, la date et le décompte d'heures seront figés. En cas d'erreur, vous pourrez la remettre en brouillon, la corriger ou la supprimer.</p>
         </>
       )}
     </Modale>
@@ -181,7 +182,8 @@ function Emise({ p }: { p: PieceDetail }) {
   const nav = useNavigation()
   const jour = dateLocale(new Date())
   const { enCours, lancer } = useAction()
-  const [ouvert, setOuvert] = useState<'corriger' | 'annuler' | number | null>(null)
+  const [ouvert, setOuvert] = useState<'corriger' | 'annuler' | 'encaisser' | number | null>(null)
+  const [retrait, setRetrait] = useState<SorteRetrait | null>(null)
   const [date, setDate] = useState(jour)
   const [montant, setMontant] = useState(p.soldeCents)
   const [invalide, setInvalide] = useState(false)
@@ -219,6 +221,7 @@ function Emise({ p }: { p: PieceDetail }) {
                 <td className="outils"><Bouton discret aria-label="Supprimer le paiement" icone={<Trash2 size={15} />} onClick={() => setOuvert(v.id)} /></td></tr>))}
             </tbody></table>
           )}
+          {p.soldeCents <= 0 && p.paiements.length > 0 && <div className="boutons gauche"><Bouton onClick={() => setOuvert('encaisser')}>Remettre à encaisser</Bouton></div>}
           {p.soldeCents > 0 ? (
             <form className="saisie" onSubmit={(e) => { e.preventDefault(); if (!invalide && montant) void lancer(async () => { await ecriture.enregistrerPaiement({ pieceId: p.id, date, montant, note }); setNote(''); nav.annoncer('Paiement enregistré.') }) }}>
               <Champ libelle="Reçu le"><input type="date" required max={jour} value={date} onChange={(e) => setDate(e.target.value)} /></Champ>
@@ -232,17 +235,23 @@ function Emise({ p }: { p: PieceDetail }) {
 
       {p.avoirs.length > 0 && <section className="carte"><h2>Avoirs</h2><ul className="simple">{p.avoirs.map((a) => <li key={a.id}><button type="button" className="lien" onClick={() => nav.aller({ ecran: 'piece', id: a.id })}>{a.nom}</button> {formaterCHF(a.totalCents)}{a.statut === 'brouillon' ? ' (brouillon)' : a.statut === 'remplacee' ? ' (annulé)' : ''}</li>)}</ul></section>}
 
-      {valable && (
+      {(valable || p.type === 'AV') && (
         <section className="carte">
           <h2>Une erreur ?</h2>
-          {p.type === 'AV' ? <Bouton onClick={() => setOuvert('annuler')}>Annuler cet avoir</Bouton> : (
-            <div className="boutons gauche">
+          {p.type !== 'AV' && <p className="aide">Pas encore envoyée au client : remettez-la en brouillon ou supprimez-la. Déjà envoyée : une version corrigée ou un avoir en garde la trace.</p>}
+          <div className="boutons gauche">
+            {valable && <Bouton onClick={() => setRetrait('brouillon')}>Remettre en brouillon</Bouton>}
+            {valable && (p.type === 'AV' ? <Bouton onClick={() => setOuvert('annuler')}>Annuler cet avoir</Bouton> : <>
               <Bouton onClick={() => setOuvert('corriger')}>Créer une version corrigée</Bouton>
               <Bouton disabled={enCours} onClick={() => void lancer(aller(() => ecriture.creerAvoir(p.id)))}>Faire un avoir</Bouton>
-            </div>
-          )}
+            </>)}
+            <Bouton icone={<Trash2 size={16} />} onClick={() => setRetrait('suppression')}>Supprimer</Bouton>
+          </div>
         </section>
       )}
+      {retrait && <Retrait objet="piece" id={p.id} nom={p.nom} sorte={retrait} onFermer={() => setRetrait(null)} />}
+      {ouvert === 'encaisser' && <Confirmer titre={`Remettre ${p.nom} à encaisser ?`} bouton="Remettre à encaisser" onNon={() => setOuvert(null)} onOui={async () => { await ecriture.annulerPaiements(p.id); setOuvert(null) }}
+        texte={<p>{p.paiements.length > 1 ? `Les ${p.paiements.length} paiements notés sont retirés` : `Le paiement de ${formaterCHF(p.paiements[0]!.montant)} est retiré`}. La facture reste émise et redevient due.</p>} />}
       {ouvert === 'corriger' && <Confirmer titre={`Corriger ${p.nom} ?`} bouton="Préparer la correction" onNon={() => setOuvert(null)} onOui={aller(() => ecriture.corrigerPiece(p.id))}
         texte={<p>Une copie modifiable est préparée. {p.nom} reste valable jusqu'à l'émission de la nouvelle version, puis elle est conservée comme remplacée.</p>} />}
       {ouvert === 'annuler' && <Confirmer titre="Annuler cet avoir ?" bouton="Annuler l'avoir" danger onNon={() => setOuvert(null)} onOui={async () => { await ecriture.annulerAvoir(p.id); setOuvert(null) }} texte={<p>La facture d'origine redevient due en entier.</p>} />}
