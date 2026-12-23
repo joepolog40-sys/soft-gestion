@@ -55,6 +55,8 @@ export interface Decompte {
       heuresNc: number
       trajet: string
       deplacement: number
+      tarifHoraire: number
+      tarifDeplacement: number
     }[]
   }[]
 }

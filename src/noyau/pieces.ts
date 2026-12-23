@@ -17,7 +17,7 @@ import { copierDansDossiers, ecrireSansEcraser, nomFichierArchive, noterAttente,
 import { genererPdf } from './pdf'
 import { lireEtapes, lireProjet } from './projets'
 import { lireReglages } from './reglages'
-import { AVOIR_SQL, PAYE_SQL } from './soldes'
+import { AVOIR_SQL, PAYE_SQL, tarifSql } from './soldes'
 
 type LignePiece = PieceBase & Pick<PieceDetail,
   | 'texte' | 'phraseFin' | 'rabaisType' | 'rabaisValeur' | 'rabaisLibelle' | 'arrondi' | 'joindreHeures' | 'montrerNc' | 'baseHeures'> & {
@@ -123,12 +123,15 @@ export function lirePieceDetail(ctx: Contexte, id: number): PieceDetail {
 interface HeurePiece extends Omit<Heure, 'id' | 'projetId' | 'plages'> {
   heureId: number | null
   facturee: boolean
+  tarifHoraire: number
+  tarifDeplacement: number
 }
 
 /**
  * Heures du projet pour cette pièce. `facturee` : comptée sur elle.
  * Une DA prend les heures qu'aucune autre DA ni facture finale émise ne compte. Une FF prend tout ce qui n'est pas sur une autre FF :
  * les acomptes sont ensuite déduits à leur montant émis, donc une heure ajoutée après une DA n'est jamais perdue.
+ * Une heure déjà comptée sur une pièce émise garde le tarif de cette pièce. Les autres suivent le tarif actuel du projet.
  */
 function heuresDuProjet(ctx: Contexte, p: Pick<LignePiece, 'id' | 'corrigeId' | 'projetId' | 'type' | 'baseHeures' | 'etapesChoisies'>): HeurePiece[] {
   if (p.projetId === null) return []
@@ -136,10 +139,12 @@ function heuresDuProjet(ctx: Contexte, p: Pick<LignePiece, 'id' | 'corrigeId' | 
   const choix = p.etapesChoisies === null ? null : new Set(JSON.parse(p.etapesChoisies) as (number | null)[])
   return ctx.base.toutes<HeurePiece & { prise: number }>(`
     SELECT h.id AS heure_id, h.date, h.etape_id, h.description, h.heures_c, h.heures_nc, h.trajet, h.deplacement,
+      ${tarifSql('tarif_horaire', 'p.tarif_horaire', 'AND f.id <> ?')} AS tarif_horaire,
+      ${tarifSql('tarif_deplacement', 'p.tarif_deplacement', 'AND f.id <> ?')} AS tarif_deplacement,
       EXISTS (SELECT 1 FROM piece_heures ph JOIN pieces f ON f.id = ph.piece_id
         WHERE ph.heure_id = h.id AND ph.facturee = 1 AND f.projet_id = h.projet_id AND ${autres}
           AND f.statut <> 'remplacee' AND f.id <> ? AND f.id <> ?) AS prise
-    FROM heures h WHERE h.projet_id = ? ORDER BY h.date, h.id`, p.id, p.corrigeId ?? 0, p.projetId)
+    FROM heures h JOIN projets p ON p.id = h.projet_id WHERE h.projet_id = ? ORDER BY h.date, h.id`, p.id, p.id, p.id, p.corrigeId ?? 0, p.projetId)
     .map(({ prise, ...h }) => ({ ...h, facturee: p.baseHeures && !prise && (choix === null || choix.has(h.etapeId)) }))
 }
 
@@ -174,6 +179,13 @@ const LIGNE: Ligne = {
   etapeId: null, acompteId: null, modifiee: false, quantiteNotee: null, devisId: null,
 }
 
+/** Quantité à chaque tarif, le tarif actuel en dernier. Sans rien à compter : zéro au tarif donné, ou aucune ligne. */
+function parTarif(heures: HeurePiece[], quoi: 'heuresC' | 'deplacement', tarif: 'tarifHoraire' | 'tarifDeplacement', vide: number | null): [prix: number, quantite: number][] {
+  const sommes = new Map<number, number>()
+  for (const h of heures) if (h[quoi] > 0) sommes.set(h[tarif], (sommes.get(h[tarif]) ?? 0) + h[quoi])
+  return sommes.size || vide === null ? [...sommes] : [[vide, 0]]
+}
+
 function lignesDesHeures(ctx: Contexte, p: LignePiece, heures: HeurePiece[]): Ligne[] {
   if (!p.baseHeures || p.projetId === null) return []
   const projet = lireProjet(ctx, p.projetId)
@@ -187,14 +199,13 @@ function lignesDesHeures(ctx: Contexte, p: LignePiece, heures: HeurePiece[]): Li
   if (comptees.some((h) => h.etapeId === null)) blocs.push({ id: null, titre: etapes.length ? 'Autres travaux' : null })
   return blocs.flatMap(({ id, titre }) => {
     const siennes = comptees.filter((h) => h.etapeId === id)
-    const heuresC = somme(siennes, (h) => h.heuresC)
-    const deplacement = somme(siennes, (h) => h.deplacement)
     const lignes: Ligne[] = []
     if (titre) lignes.push({ ...LIGNE, type: 'titre', origine: 'etape', etapeId: id, description: titre })
-    lignes.push({ ...LIGNE, origine: 'heures', etapeId: id, description: f.libelleHeures, unite: f.uniteHeures,
-      quantite: heuresC, prix: projet.tarifHoraire, quantiteNotee: heuresC })
-    if (deplacement > 0) lignes.push({ ...LIGNE, origine: 'deplacement', etapeId: id, description: f.libelleDeplacement, unite: f.uniteDeplacement,
-      quantite: deplacement, prix: projet.tarifDeplacement, quantiteNotee: deplacement })
+    // Une ligne par tarif : d'habitude, il n'y en a qu'un.
+    for (const [prix, quantite] of parTarif(siennes, 'heuresC', 'tarifHoraire', projet.tarifHoraire))
+      lignes.push({ ...LIGNE, origine: 'heures', etapeId: id, description: f.libelleHeures, unite: f.uniteHeures, quantite, prix, quantiteNotee: quantite })
+    for (const [prix, quantite] of parTarif(siennes, 'deplacement', 'tarifDeplacement', null))
+      lignes.push({ ...LIGNE, origine: 'deplacement', etapeId: id, description: f.libelleDeplacement, unite: f.uniteDeplacement, quantite, prix, quantiteNotee: quantite })
     return lignes
   })
 }
@@ -206,25 +217,50 @@ function lignesDesAcomptes(p: LignePiece, acomptes: Acompte[]): Ligne[] {
   }))
 }
 
-const cleLigne = (l: Ligne) => `${l.origine}:${l.etapeId ?? ''}`
+const automatique = (l: Ligne) => l.origine !== 'libre' && l.origine !== 'acompte'
+
+/**
+ * Retrouve chaque ligne automatique d'une fois à l'autre, par son origine et son étape. Avec plusieurs tarifs, une étape a
+ * plusieurs lignes : on compare alors aussi la quantité notée et le prix. Une ligne n'est jamais prise deux fois.
+ */
+function apparier(lignes: Ligne[], cibles: Ligne[]): Map<Ligne, Ligne> {
+  const paires = new Map<Ligne, Ligne>()
+  const libres = new Set(cibles.filter(automatique))
+  const criteres: ((l: Ligne, c: Ligne) => boolean)[] = [
+    (l, c) => l.quantiteNotee === c.quantiteNotee && l.prix === c.prix, (l, c) => l.quantiteNotee === c.quantiteNotee, (l, c) => l.prix === c.prix, () => true,
+  ]
+  for (const convient of criteres)
+    for (const l of lignes) {
+      if (!automatique(l) || paires.has(l)) continue
+      const cible = [...libres].find((c) => c.origine === l.origine && c.etapeId === l.etapeId && convient(l, c))
+      if (!cible) continue
+      paires.set(l, cible)
+      libres.delete(cible)
+    }
+  return paires
+}
 
 /** Remplace les lignes automatiques, garde celles changées ou ajoutées à la main et leur ordre. */
 function fusionner(actuelles: Ligne[], auto: Ligne[]): Ligne[] {
-  const nouvelles = new Map(auto.map((l) => [cleLigne(l), l]))
+  const paires = apparier(actuelles, auto)
+  // Ligne du résultat qui tient la place de chaque ligne automatique.
+  const placees = new Map<Ligne, Ligne>()
   const resultat: Ligne[] = []
   for (const l of actuelles) {
     if (l.origine === 'acompte') continue
     if (l.origine === 'libre') { resultat.push(l); continue }
-    const nouvelle = nouvelles.get(cleLigne(l))
-    nouvelles.delete(cleLigne(l))
-    if (l.modifiee) resultat.push({ ...l, quantiteNotee: nouvelle?.quantiteNotee ?? (l.type === 'titre' ? null : 0) })
-    else if (nouvelle) resultat.push(nouvelle)
+    const nouvelle = paires.get(l)
+    const gardee = l.modifiee ? { ...l, quantiteNotee: nouvelle?.quantiteNotee ?? (l.type === 'titre' ? null : 0) } : nouvelle
+    if (!gardee) continue
+    if (nouvelle) placees.set(nouvelle, gardee)
+    resultat.push(gardee)
   }
   // Une ligne nouvelle se place après la dernière ligne automatique qui la précède dans l'ordre normal.
   auto.forEach((l, i) => {
-    if (!nouvelles.has(cleLigne(l))) return
-    const avant = auto.slice(0, i).map(cleLigne)
-    const position = resultat.findLastIndex((r) => r.origine !== 'libre' && avant.includes(cleLigne(r)))
+    if (placees.has(l)) return
+    const avant = new Set(auto.slice(0, i).map((a) => placees.get(a)))
+    const position = resultat.findLastIndex((r) => avant.has(r))
+    placees.set(l, l)
     resultat.splice(position + 1, 0, l)
   })
   return resultat
@@ -276,11 +312,16 @@ function ecarts(ctx: Contexte, p: LignePiece): string[] {
   if (p.baseHeures) {
     const empreinte = (heures: HeurePiece[]) => heures.filter((h) => h.facturee)
       .map((h) => [h.heureId, h.etapeId, h.heuresC, h.deplacement].join(':')).sort().join('|')
+    const actuelles = heuresDuProjet(ctx, p)
     const copie = ctx.base.toutes<HeurePiece>('SELECT * FROM piece_heures WHERE piece_id = ? ORDER BY date, id', p.id)
-    if (empreinte(copie) !== empreinte(heuresDuProjet(ctx, p))) messages.push('Les heures du projet ont changé depuis la préparation de cette facture.')
-    const projet = lireProjet(ctx, p.projetId)
-    const tarifChange = lignes.some((l) => !l.modifiee
-      && ((l.origine === 'heures' && l.prix !== projet.tarifHoraire) || (l.origine === 'deplacement' && l.prix !== projet.tarifDeplacement)))
+    if (empreinte(copie) !== empreinte(actuelles)) messages.push('Les heures du projet ont changé depuis la préparation de cette facture.')
+    const actuels = new Map(actuelles.map((h) => [h.heureId, h]))
+    const autreTarif = copie.some((h) => {
+      const a = h.facturee ? actuels.get(h.heureId) : undefined
+      return a && ((h.heuresC > 0 && a.tarifHoraire !== h.tarifHoraire) || (h.deplacement > 0 && a.tarifDeplacement !== h.tarifDeplacement))
+    })
+    const tarifs = new Set(lignesDesHeures(ctx, p, actuelles).map((l) => `${l.origine}:${l.prix}`))
+    const tarifChange = autreTarif || lignes.some((l) => !l.modifiee && l.quantite > 0 && (l.origine === 'heures' || l.origine === 'deplacement') && !tarifs.has(`${l.origine}:${l.prix}`))
     if (tarifChange) messages.push('Le tarif du projet a changé.')
   }
   if (p.type === 'FF') {
@@ -409,8 +450,8 @@ export function corrigerPiece(ctx: Contexte, id: number): PieceDetail {
     })
     ecrireLignes(ctx, nouvelle, lireLignes(ctx, id))
     ctx.base.executer(`
-      INSERT INTO piece_heures (piece_id, heure_id, facturee, date, etape_id, description, heures_c, heures_nc, trajet, deplacement)
-      SELECT ?, heure_id, facturee, date, etape_id, description, heures_c, heures_nc, trajet, deplacement
+      INSERT INTO piece_heures (piece_id, heure_id, facturee, date, etape_id, description, heures_c, heures_nc, trajet, deplacement, tarif_horaire, tarif_deplacement)
+      SELECT ?, heure_id, facturee, date, etape_id, description, heures_c, heures_nc, trajet, deplacement, tarif_horaire, tarif_deplacement
       FROM piece_heures WHERE piece_id = ? ORDER BY id`, nouvelle, id)
     noter(ctx, 'piece', nouvelle, 'correction préparée', { corrige: nomPiece(p) })
     return lirePieceDetail(ctx, nouvelle)
@@ -474,7 +515,7 @@ export function enregistrerBrouillon(ctx: Contexte, id: number, saisi: Brouillon
       arrondi: saisi.arrondi, joindreHeures: saisi.joindreHeures, montrerNc: saisi.montrerNc,
     })
     const avant = lireLignes(ctx, id)
-    const automatiques = new Map(avant.filter((l) => l.origine !== 'libre' && l.origine !== 'acompte').map((l) => [cleLigne(l), l]))
+    const automatiques = apparier(saisi.lignes, avant)
     const devis = new Set(avant.map((l) => l.devisId))
     const acomptes = new Map(avant.filter((l) => l.acompteId !== null).map((l) => [l.acompteId, l]))
     ecrireLignes(ctx, id, saisi.lignes.flatMap((l): Ligne[] => {
@@ -485,7 +526,7 @@ export function enregistrerBrouillon(ctx: Contexte, id: number, saisi: Brouillon
         return acompte ? [acompte] : []
       }
       if (l.origine === 'libre') return [{ ...LIGNE, type: l.type, description: l.description, unite: l.unite, quantite: l.quantite, prix: l.prix, devisId: devis.has(l.devisId) ? l.devisId : null }]
-      const a = automatiques.get(cleLigne(l))
+      const a = automatiques.get(l)
       if (!a) return []
       const change = a.description !== l.description || a.unite !== l.unite || a.quantite !== l.quantite || a.prix !== l.prix
       return [{ ...a, description: l.description, unite: l.unite, quantite: l.quantite, prix: l.prix, modifiee: a.modifiee || change }]
@@ -582,7 +623,8 @@ function construireDecompte(ctx: Contexte, p: LignePiece): Decompte | null {
       lignes: heures
         // Sans la colonne NC, une ligne qui n'a que des heures NC n'a rien à montrer.
         .filter((h) => h.etapeId === id && (p.montrerNc || h.heuresC > 0 || h.deplacement > 0))
-        .map((h) => ({ date: h.date, description: h.description, heuresC: h.heuresC, heuresNc: h.heuresNc, trajet: h.trajet, deplacement: h.deplacement })),
+        .map((h) => ({ date: h.date, description: h.description, heuresC: h.heuresC, heuresNc: h.heuresNc, trajet: h.trajet, deplacement: h.deplacement,
+          tarifHoraire: h.tarifHoraire, tarifDeplacement: h.tarifDeplacement })),
     })),
   }
 }

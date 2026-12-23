@@ -63,6 +63,17 @@ export async function remplir(ctx: Contexte): Promise<void> {
     enregistrerDepense(ctx, { date: '2026-12-22', numero: '', montant: -1500, categorie: 'marchandises', fournisseur: '', description: 'Retour', justificatif: '', payeLe: null })
     enregistrerBilan(ctx, 2026, { stockCents: 120000, travauxCents: null, partPrivee: 2500, remarques: 'Stock compté le 31' })
   }
+  if (version >= 4) await remplirTarifs(ctx)
+}
+
+/** Un projet dont le tarif augmente après un acompte : l'acompte et l'année passée gardent l'ancien. */
+async function remplirTarifs(ctx: Contexte): Promise<void> {
+  const { enregistrerProjet, lireProjetDetail } = await import('../src/noyau/projets')
+  const p = projet(ctx, client(ctx, { nom: 'Client au Tarif Changé' }).id, { numero: '54321', tarifHoraire: 9000 })
+  heure(ctx, { projetId: p.id, heuresC: 4000 })
+  await emettre(ctx, creerPiece(ctx, { type: 'DA', projetId: p.id, base: { sorte: 'heures', etapes: [null] } }).id)
+  heure(ctx, { projetId: p.id, heuresC: 2000 })
+  enregistrerProjet(ctx, { ...lireProjetDetail(ctx, p.id), tarifHoraire: 10000 })
 }
 
 /**
@@ -97,6 +108,7 @@ export function relever(ctx: Contexte): Record<string, unknown> {
     releve.depenses = l.depenses()
     releve.bilans = l.anneesBilan().map((annee) => l.bilan(annee))
   }
+  if (ctx.base.version >= 4) releve.conditions = sql('SELECT * FROM conditions ORDER BY projet_id, depuis')
   return JSON.parse(JSON.stringify(releve)) as Record<string, unknown>
 }
 

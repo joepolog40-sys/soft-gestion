@@ -104,7 +104,7 @@ function CorpsProjet({ depart, aUneRacine, clients, aDesPieces, aDesDevis, onFer
           <select value={p.mode} onChange={(e) => mettre('mode')(e.target.value as ProjetSaisi['mode'])}><option value="heures">Selon les heures</option><option value="forfait">Au forfait ou selon devis</option></select>
         </Champ>
         <Champ libelle={aDesDevis ? 'Autre montant convenu' : 'Montant convenu'} aide={aDesDevis ? 'En plus des devis acceptés' : 'Pour un accord sans devis dans le logiciel'}><ChampMontant valeur={p.montantPrevu} vide={null} onChange={mettre('montantPrevu')} onInvalide={invalide('montant')} /></Champ>
-        <Champ libelle="Tarif horaire (CHF)"><ChampMontant valeur={p.tarifHoraire} onChange={mettre('tarifHoraire')} onInvalide={invalide('horaire')} /></Champ>
+        <Champ libelle="Tarif horaire (CHF)" aide={depart.id ? "Un nouveau tarif vaut pour ce qui n'est pas encore facturé. Factures et acomptes émis gardent l'ancien" : undefined}><ChampMontant valeur={p.tarifHoraire} onChange={mettre('tarifHoraire')} onInvalide={invalide('horaire')} /></Champ>
         <Champ libelle="Tarif par déplacement (CHF)"><ChampMontant valeur={p.tarifDeplacement} onChange={mettre('tarifDeplacement')} onInvalide={invalide('deplacement')} /></Champ>
         <Champ libelle="Dossier du projet" large
           aide={aUneRacine ? 'Les PDF des factures y sont rangés automatiquement' : 'Choisissez le dossier des clients dans les réglages pour le créer automatiquement'}>
@@ -170,7 +170,7 @@ export function FicheProjet({ id }: { id: number }) {
             <thead><tr><th>Étape</th><th className="nombre">Comptées</th><th className="nombre">Non comptées</th><th className="nombre">Déplac.</th><th className="nombre">Valeur</th></tr></thead>
             <tbody>{p.etapes.map((e, i) => (
               <tr key={e.id}><td>{i + 1}. {e.nom}</td><td className="nombre">{e.heuresC ? formaterQuantite(e.heuresC) : ''}</td><td className="nombre attenue">{e.heuresNc ? formaterQuantite(e.heuresNc) : ''}</td>
-                <td className="nombre">{e.deplacement ? formaterQuantite(e.deplacement) : ''}</td><td className="nombre">{formaterMontant(totalLigne(e.heuresC, p.tarifHoraire) + totalLigne(e.deplacement, p.tarifDeplacement))}</td></tr>))}
+                <td className="nombre">{e.deplacement ? formaterQuantite(e.deplacement) : ''}</td><td className="nombre">{formaterMontant(e.valeurCents)}</td></tr>))}
             </tbody>
             <tfoot><tr><th>Total</th><td className="nombre">{formaterQuantite(p.heuresC)}</td><td className="nombre">{p.heuresNc ? formaterQuantite(p.heuresNc) : ''}</td><td className="nombre" colSpan={2}>Tarif {formaterMontant(p.tarifHoraire)} / h</td></tr></tfoot>
           </table>

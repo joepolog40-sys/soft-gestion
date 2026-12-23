@@ -118,7 +118,7 @@ export interface ProjetResume extends Projet {
   derniereHeure: string | null
 }
 export interface ProjetDetail extends ProjetResume {
-  etapes: (Etape & { heuresC: number; heuresNc: number; deplacement: number })[]
+  etapes: (Etape & { heuresC: number; heuresNc: number; deplacement: number; valeurCents: number })[]
   pieces: PieceResume[]
   devis: DevisResume[]
 }

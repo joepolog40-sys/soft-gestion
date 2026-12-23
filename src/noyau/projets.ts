@@ -6,7 +6,7 @@ import { lireClient } from './clients'
 import { listerDevis } from './devis'
 import { creerDossierProjet } from './dossiers'
 import { listerPieces } from './pieces'
-import { AVOIR_SQL } from './soldes'
+import { AVOIR_SQL, tarifSql } from './soldes'
 
 const COLONNES = `p.id, p.client_id, p.numero, p.client_final, p.lieu, p.objet, p.reference, p.type, p.mode,
   p.tarif_horaire, p.tarif_deplacement, p.montant_prevu, p.dossier, p.notes, p.archive`
@@ -28,7 +28,7 @@ const DEVIS_FACTURES = `(SELECT coalesce(sum(d.accepte_cents), 0) FROM devis d
     SELECT 1 FROM lignes l JOIN pieces f ON f.id = l.piece_id WHERE l.devis_id = d.id AND f.statut = 'emise'))`
 
 type LigneResume = Omit<ProjetResume, 'aFacturerCents' | 'convenuCents'> & {
-  cNonFacture: number; deplacementNonFacture: number; acomptes: number; dejaFacture: number; devisCents: number | null; devisFactures: number
+  valeurHeures: number; valeurDeplacements: number; acomptes: number; dejaFacture: number; devisCents: number | null; devisFactures: number
 }
 
 function resumes(ctx: Contexte, condition: string, ...params: number[]): ProjetResume[] {
@@ -36,8 +36,8 @@ function resumes(ctx: Contexte, condition: string, ...params: number[]): ProjetR
     SELECT ${COLONNES}, c.nom AS client_nom,
       coalesce(sum(h.heures_c), 0) AS heures_c,
       coalesce(sum(h.heures_nc), 0) AS heures_nc,
-      coalesce(sum(h.heures_c) FILTER (WHERE ${PAS_FACTUREE}), 0) AS c_non_facture,
-      coalesce(sum(h.deplacement) FILTER (WHERE ${PAS_FACTUREE}), 0) AS deplacement_non_facture,
+      coalesce(sum(h.heures_c * ${tarifSql('tarif_horaire', 'p.tarif_horaire')}) FILTER (WHERE ${PAS_FACTUREE}), 0) AS valeur_heures,
+      coalesce(sum(h.deplacement * ${tarifSql('tarif_deplacement', 'p.tarif_deplacement')}) FILTER (WHERE ${PAS_FACTUREE}), 0) AS valeur_deplacements,
       ${ACOMPTES} AS acomptes, ${DEVIS} AS devis_cents, ${DEVIS_FACTURES} AS devis_factures,
       EXISTS (SELECT 1 FROM pieces f WHERE f.projet_id = p.id AND f.type = 'FF' AND f.statut = 'emise') AS deja_facture,
       max(h.date) AS derniere_heure
@@ -45,9 +45,8 @@ function resumes(ctx: Contexte, condition: string, ...params: number[]): ProjetR
     WHERE ${condition}
     GROUP BY p.id
     ORDER BY p.archive, coalesce(max(h.date), '') DESC, p.id DESC`, ...params)
-    .map(({ cNonFacture, deplacementNonFacture, acomptes, dejaFacture, devisCents, devisFactures, ...p }) => {
-      const heures = p.mode === 'heures'
-        ? totalLigne(cNonFacture, p.tarifHoraire) + totalLigne(deplacementNonFacture, p.tarifDeplacement) : 0
+    .map(({ valeurHeures, valeurDeplacements, acomptes, dejaFacture, devisCents, devisFactures, ...p }) => {
+      const heures = p.mode === 'heures' ? totalLigne(valeurHeures, 1) + totalLigne(valeurDeplacements, 1) : 0
       const prix = (dejaFacture ? 0 : (p.montantPrevu ?? 0)) + (devisCents ?? 0) - devisFactures
       const convenuCents = devisCents === null ? p.montantPrevu : devisCents + (p.montantPrevu ?? 0)
       return { ...p, convenuCents, aFacturerCents: heures + prix - acomptes }
@@ -71,14 +70,37 @@ export function lireProjetDetail(ctx: Contexte, id: number): ProjetDetail {
   if (!resume) throw new ErreurMetier("Ce projet n'existe plus.")
   return {
     ...resume,
-    etapes: ctx.base.toutes(`
-      SELECT e.id, e.nom, coalesce(sum(h.heures_c), 0) AS heures_c, coalesce(sum(h.heures_nc), 0) AS heures_nc,
+    etapes: ctx.base.toutes<Etape & { heuresC: number; heuresNc: number; deplacement: number; valeurHeures: number; valeurDeplacements: number }>(`
+      SELECT e.id, e.nom, coalesce(sum(h.heures_c * ${tarifSql('tarif_horaire', 'p.tarif_horaire')}), 0) AS valeur_heures,
+        coalesce(sum(h.deplacement * ${tarifSql('tarif_deplacement', 'p.tarif_deplacement')}), 0) AS valeur_deplacements,
+        coalesce(sum(h.heures_c), 0) AS heures_c, coalesce(sum(h.heures_nc), 0) AS heures_nc,
         coalesce(sum(h.deplacement), 0) AS deplacement
-      FROM etapes e LEFT JOIN heures h ON h.etape_id = e.id
-      WHERE e.projet_id = ? GROUP BY e.id ORDER BY e.position, e.id`, id),
+      FROM etapes e JOIN projets p ON p.id = e.projet_id LEFT JOIN heures h ON h.etape_id = e.id
+      WHERE e.projet_id = ? GROUP BY e.id ORDER BY e.position, e.id`, id)
+      .map(({ valeurHeures, valeurDeplacements, ...e }) => ({ ...e, valeurCents: totalLigne(valeurHeures, 1) + totalLigne(valeurDeplacements, 1) })),
     pieces: listerPieces(ctx, { projetId: id }),
     devis: listerDevis(ctx, { projetId: id }),
   }
+}
+
+/** Ce qui fixe la valeur du travail d'un projet. */
+export type Conditions = Pick<Projet, 'mode' | 'tarifHoraire' | 'tarifDeplacement' | 'montantPrevu' | 'archive'>
+
+const CONDITIONS = 'mode, tarif_horaire, tarif_deplacement, montant_prevu, archive'
+
+/** Conditions qui valaient ce jour-là. */
+export const conditionsAu = (ctx: Contexte, projetId: number, date: string): Conditions =>
+  ctx.base.une<Conditions>(`SELECT ${CONDITIONS} FROM conditions WHERE projet_id = ? AND depuis <= ? ORDER BY depuis DESC`, projetId, date)!
+
+/** Retient les conditions actuelles. Celles d'avant restent pour les jours passés. */
+export function noterConditions(ctx: Contexte, projetId: number, depuis: string): void {
+  const { mode, tarifHoraire, tarifDeplacement, montantPrevu, archive } = lireProjet(ctx, projetId)
+  const actuelles: Conditions = { mode, tarifHoraire, tarifDeplacement, montantPrevu, archive }
+  const derniere = ctx.base.une<Conditions & { id: number; depuis: string }>(
+    `SELECT id, depuis, ${CONDITIONS} FROM conditions WHERE projet_id = ? ORDER BY depuis DESC`, projetId)
+  if (derniere && (Object.keys(actuelles) as (keyof Conditions)[]).every((c) => derniere[c] === actuelles[c])) return
+  if (derniere?.depuis === depuis) ctx.base.modifier('conditions', derniere.id, actuelles)
+  else ctx.base.inserer('conditions', { projetId, depuis, ...actuelles })
 }
 
 export function enregistrerProjet(ctx: Contexte, saisi: ProjetSaisi): Enregistre<ProjetDetail> {
@@ -110,7 +132,11 @@ export function enregistrerProjet(ctx: Contexte, saisi: ProjetSaisi): Enregistre
       if (avant.clientId !== saisi.clientId && ctx.base.une('SELECT 1 FROM devis WHERE projet_id = ?', id))
         throw new ErreurMetier('Ce projet a déjà un devis : son client ne peut plus changer.')
       ctx.base.modifier('projets', id, valeurs)
-    } else id = ctx.base.inserer('projets', valeurs)
+      noterConditions(ctx, id, ctx.aujourdhui())
+    } else {
+      id = ctx.base.inserer('projets', valeurs)
+      noterConditions(ctx, id, '')
+    }
     enregistrerEtapes(ctx, id, saisi.etapes)
     return lireProjetDetail(ctx, id)
   })

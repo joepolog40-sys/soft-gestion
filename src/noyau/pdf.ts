@@ -348,6 +348,9 @@ function decompte(doc: Doc, d: Decompte, c: ContenuPiece): void {
     c: lignes.reduce((s, l) => s + l.heuresC, 0),
     nc: lignes.reduce((s, l) => s + l.heuresNc, 0),
     dep: lignes.reduce((s, l) => s + l.deplacement, 0),
+    // Chaque heure à son tarif, arrondi une seule fois.
+    heures: totalLigne(lignes.reduce((s, l) => s + l.heuresC * l.tarifHoraire, 0), 1),
+    deplacements: totalLigne(lignes.reduce((s, l) => s + l.deplacement * l.tarifDeplacement, 0), 1),
   })
 
   // Résumé par étape
@@ -364,18 +367,21 @@ function decompte(doc: Doc, d: Decompte, c: ContenuPiece): void {
   }
   y = rang(['Etape', 'Hr C', 'Hr NC', 'Heures CHF', 'Déplac. CHF'], y, GRAS, BLEU_TITRE)
   const sommes = d.etapes.map((e) => ({ titre: e.titre, ...total(e.lignes) }))
-  const enCHF = (milli: number, prix: number) => formaterMontant(totalLigne(milli, prix))
   for (const s of sommes)
-    y = rang([s.titre, duree(s.c), duree(s.nc), enCHF(s.c, d.tarifHoraire), enCHF(s.dep, d.tarifDeplacement)], y, NORMAL)
+    y = rang([s.titre, duree(s.c), duree(s.nc), formaterMontant(s.heures), formaterMontant(s.deplacements)], y, NORMAL)
   trait(doc, y)
   // Somme des lignes affichées, pour que le résumé tombe toujours juste.
   y = rang([
     'Total général', duree(sommes.reduce((t, s) => t + s.c, 0)), duree(sommes.reduce((t, s) => t + s.nc, 0)),
-    formaterMontant(sommes.reduce((t, s) => t + totalLigne(s.c, d.tarifHoraire), 0)),
-    formaterMontant(sommes.reduce((t, s) => t + totalLigne(s.dep, d.tarifDeplacement), 0)),
+    formaterMontant(sommes.reduce((t, s) => t + s.heures, 0)),
+    formaterMontant(sommes.reduce((t, s) => t + s.deplacements, 0)),
   ], y, GRAS)
   y += 6
-  ecrire(doc, `Tarif horaire: ${formaterMontant(d.tarifHoraire)} CHF/h     Tarif déplacement: ${formaterMontant(d.tarifDeplacement)} CHF`, GAUCHE + 4, y, { taille: 9 })
+  const toutes = d.etapes.flatMap((e) => e.lignes)
+  const tarifs = (prix: number[], actuel: number) => [...new Set(prix.length ? prix : [actuel])].map(formaterMontant).join(' / ')
+  const horaires = tarifs(toutes.filter((l) => l.heuresC > 0).map((l) => l.tarifHoraire), d.tarifHoraire)
+  const deplacements = tarifs(toutes.filter((l) => l.deplacement > 0).map((l) => l.tarifDeplacement), d.tarifDeplacement)
+  ecrire(doc, `Tarif horaire: ${horaires} CHF/h     Tarif déplacement: ${deplacements} CHF`, GAUCHE + 4, y, { taille: 9 })
   y += 24
   y += ecrire(doc, 'Récapitulation heures de travail', GAUCHE, y, { police: GRAS, taille: 12 }) + 8
 

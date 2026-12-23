@@ -23,6 +23,8 @@ Une nouvelle fonction s'ajoute dans `src/noyau`, puis dans `src/noyau/api.ts` : 
 - Une FF ne part pas si un acompte déduit ou des heures comptées ont changé depuis sa préparation : il faut d'abord « Reprendre ».
 - Une pièce émise ne change plus : montant, date, heures jointes et PDF. Une correction est une nouvelle version, ou un avoir.
 - Une DA compte les heures qu'aucune autre pièce ne compte. Une FF compte toutes les heures du projet, puis déduit les DA réellement émises à leur montant figé. Des heures ajoutées ou changées après une DA arrivent donc toujours sur la FF.
+- Un nouveau tarif ne vaut que pour la suite. Celui des réglages sert aux nouveaux projets. Celui d'un projet vaut pour les heures qu'aucune pièce émise ne compte encore : les autres gardent le leur (`piece_heures.tarif_horaire`, `tarifSql`), y compris sur la FF qui déduit l'acompte et sur une version corrigée. Une étape a donc une ligne par tarif. Un brouillon garde ses prix et prévient, jusqu'à « Reprendre ».
+- Une année passée ne change pas quand un tarif, un prix convenu, un mode de facturation ou l'archivage d'un projet change : la table `conditions` garde ce qui valait à chaque date. Passer par `enregistrerProjet` ou `noterConditions` pour les modifier.
 - Un devis émis ne change plus : une correction est une nouvelle version, qui remplace l'ancienne à son émission. L'accord du client fige le montant accepté.
 - Un devis accepté au forfait est repris ligne par ligne sur la FF, puis compte comme facturé dès qu'une FF émise contient une de ses lignes (`lignes.devis_id`). Rabais et arrondi du devis deviennent des lignes : la somme reprise vaut exactement le montant accepté.
 - Les heures NC sont notées et montrées, jamais facturées ni soustraites.

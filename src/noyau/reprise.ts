@@ -11,6 +11,7 @@ import type { Client, LigneDevis, ModeFacturation, Projet, Reglages, TypeProjet 
 import type { ModeArrondi } from '../commun/argent'
 import { ErreurMetier, noter, type Contexte } from './base'
 import { ecrireSansEcraser, nomPropre } from './fichiers'
+import { noterConditions } from './projets'
 import { enregistrerReglages, lireReglages } from './reglages'
 
 export const FORMAT_REPRISE = 'soft-gestion-reprise'
@@ -170,6 +171,7 @@ export function reprendre(ctx: Contexte, texte: string): BilanReprise {
           objet: p.objet ?? '', reference: p.reference ?? '', type: p.type, mode: p.mode, tarifHoraire: p.tarifHoraire,
           tarifDeplacement: p.tarifDeplacement, notes: p.notes ?? '', archive: p.archive ?? false, source: p.source, cleImport: p.cle,
         })
+        noterConditions(ctx, id, '')
         p.etapes.forEach((nom, position) => ctx.base.inserer('etapes', { projetId: id, position, nom }))
         return id
       })
@@ -224,8 +226,10 @@ export function reprendre(ctx: Contexte, texte: string): BilanReprise {
           origine: l.acompte ? 'acompte' : 'libre', acompteId: l.acompte ? trouver('pieces', l.acompte, p.cle) : null,
         }))
         for (const cle of p.heures) ctx.base.executer(`
-          INSERT INTO piece_heures (piece_id, heure_id, facturee, date, etape_id, description, heures_c, heures_nc, trajet, deplacement)
-          SELECT ?, id, 1, date, etape_id, description, heures_c, heures_nc, trajet, deplacement FROM heures WHERE id = ?`,
+          INSERT INTO piece_heures (piece_id, heure_id, facturee, date, etape_id, description, heures_c, heures_nc, trajet, deplacement, tarif_horaire, tarif_deplacement)
+          SELECT ?, h.id, 1, date, etape_id, description, heures_c, heures_nc, trajet, deplacement,
+            coalesce(p.tarif_horaire, 0), coalesce(p.tarif_deplacement, 0)
+          FROM heures h LEFT JOIN projets p ON p.id = h.projet_id WHERE h.id = ?`,
         id, trouver('heures', cle, p.cle))
         return id
       })
