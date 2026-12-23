@@ -3,14 +3,16 @@ import { join } from 'node:path'
 import { describe, expect, test } from 'vitest'
 import type { Ligne, NouvellePiece } from '../src/commun/types'
 import type { Contexte } from '../src/noyau/base'
-import { enregistrerClient, supprimerClient } from '../src/noyau/clients'
+import { enregistrerClient, listerClients, supprimerClient } from '../src/noyau/clients'
 import { enregistrerHeure, listerHeures, supprimerHeure } from '../src/noyau/heures'
 import {
   actualiserBrouillon, annulerAvoir, cheminPdf, controlerPiece, corrigerPiece, creerAvoir, creerPiece, emettrePiece, enregistrerBrouillon,
-  enregistrerPaiement, heuresADemander, lirePieceDetail, listerPieces, prochainNumero, supprimerBrouillon, supprimerPaiement,
+  enregistrerPaiement, heuresADemander, lirePieceDetail, listerPieces, prochainNumero, supprimerPaiement,
 } from '../src/noyau/pieces'
 import { enregistrerProjet, lireProjetDetail, supprimerProjet } from '../src/noyau/projets'
 import { enregistrerReglages } from '../src/noyau/reglages'
+import { remettreEnBrouillon, supprimerBrouillon, supprimerEmise } from '../src/noyau/retrait'
+import { listerSauvegardes } from '../src/noyau/sauvegarde'
 import { AUJOURDHUI, REGLAGES_TEST, client, contexte, emettre, heure, projet, saisie } from './aide'
 
 const LIBRE: Ligne = {
@@ -213,7 +215,7 @@ test('quoi qu’il arrive en route, la somme facturée vaut toujours le travail 
     for (let i = 0; i < 25; i++) {
       const une = [...vivantes.values()][hasard(vivantes.size)]!
       const libre = !listerHeures(ctx, { projetId: p.id }).find((h) => h.id === une.id)!.verrouillee
-      const action = hasard(7)
+      const action = hasard(9)
       if (action <= 2) ajouter()
       else if (action === 3 && libre) vivantes.set(une.id, enregistrerHeure(ctx, { ...une, heuresC: 250 * (1 + hasard(30)), etapeId: etape() }))
       else if (action === 4 && libre && vivantes.size > 1) { supprimerHeure(ctx, une.id); vivantes.delete(une.id) }
@@ -227,6 +229,18 @@ test('quoi qu’il arrive en route, la somme facturée vaut toujours le travail 
         const finale = emises.some((x) => x.type === 'FF')
         if (cible && (cible.type === 'FF' || !finale)) { const c = corrigerPiece(ctx, cible.id); actualiserBrouillon(ctx, c.id); if (lirePieceDetail(ctx, c.id).totalCents > 0) await emettre(ctx, c.id); else supprimerBrouillon(ctx, c.id) }
         else await emettre(ctx, creerPiece(ctx, ff).id)
+      } else if (action >= 7) {
+        // Un document émis par erreur est supprimé, ou remis en brouillon puis émis de nouveau ou supprimé.
+        const emises = listerPieces(ctx).filter((x) => x.statut === 'emise')
+        const cible = emises[hasard(emises.length || 1)]
+        const finale = emises.some((x) => x.type === 'FF')
+        if (!cible || (cible.type === 'DA' && finale)) continue
+        if (action === 7) { supprimerEmise(ctx, cible.id); continue }
+        remettreEnBrouillon(ctx, cible.id)
+        if (hasard(2)) ajouter()
+        actualiserBrouillon(ctx, cible.id)
+        if (hasard(3) && lirePieceDetail(ctx, cible.id).totalCents > 0) await emettre(ctx, cible.id)
+        else supprimerBrouillon(ctx, cible.id)
       }
     }
     await emettre(ctx, creerPiece(ctx, ff).id)
@@ -465,11 +479,21 @@ test('paiements : partiel, solde, suppression', async () => {
   expect(listerPieces(ctx)[0]!.soldeCents).toBe(20000)
 })
 
-test('rien de ce qui a servi ne peut disparaître', () => {
+test('un client, un projet facturé ou une étape avec des heures ne disparaît pas', async () => {
   const ctx = contexte()
-  const { c, p, e1 } = chantier(ctx)
+  const { c, p, e1, da } = chantier(ctx)
   heure(ctx, { projetId: p.id, etapeId: e1, heuresC: 5000 })
   expect(() => supprimerClient(ctx, c.id)).toThrow(/Archivez/)
-  expect(() => supprimerProjet(ctx, p.id)).toThrow(/Archivez/)
   expect(() => enregistrerProjet(ctx, { ...p, etapes: [] })).toThrow(/contient des heures/)
+  const f = await emettre(ctx, creerPiece(ctx, da(e1)).id)
+  expect(() => supprimerProjet(ctx, p.id)).toThrow(/Supprimez-les d'abord, ou archivez/)
+
+  // Sans facture, le projet s'en va avec ses heures, après une copie de sécurité.
+  supprimerEmise(ctx, f.id)
+  const copies = listerSauvegardes(ctx).length
+  supprimerProjet(ctx, p.id)
+  expect(listerHeures(ctx, {})).toEqual([])
+  expect(listerSauvegardes(ctx).length).toBeGreaterThanOrEqual(copies)
+  supprimerClient(ctx, c.id)
+  expect(listerClients(ctx)).toEqual([])
 })

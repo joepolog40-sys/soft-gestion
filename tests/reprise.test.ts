@@ -7,6 +7,7 @@ import { listerHeures } from '../src/noyau/heures'
 import { actualiserBrouillon, cheminPdf, corrigerPiece, heuresADemander, listerPieces, lirePieceDetail, prochainNumero } from '../src/noyau/pieces'
 import { listerProjets, lireProjetDetail } from '../src/noyau/projets'
 import { enregistrerReglages, lireReglages } from '../src/noyau/reglages'
+import { remettreEnBrouillon, supprimerBrouillon } from '../src/noyau/retrait'
 import { FORMAT_REPRISE, reprendre, type FichierReprise } from '../src/noyau/reprise'
 import { IBAN_EXEMPLE, REGLAGES_TEST, contexte, emettre } from './aide'
 
@@ -86,6 +87,18 @@ describe('reprise de données existantes', () => {
     expect(libres).toBe(3000)
     expect(lireProjetDetail(ctx, acompte.projetId!).aFacturerCents).toBe(30000)
     expect(lireBilan(ctx, 2026).travauxCents).toBe(30000)
+  })
+
+  test('une facture reprise se remet en brouillon ou se supprime, et recharger n’y remet pas son paiement', () => {
+    const ctx = contexte()
+    charger(ctx, fichier())
+    const f = listerPieces(ctx).find((p) => p.payeCents > 0)!
+    remettreEnBrouillon(ctx, f.id)
+    expect(lirePieceDetail(ctx, f.id)).toMatchObject({ statut: 'brouillon', totalCents: f.totalCents, paiements: [] })
+    expect(charger(ctx, fichier()).ajoutes).toMatchObject({ pieces: 0, paiements: 0 })
+    supprimerBrouillon(ctx, f.id)
+    // Supprimée pour de bon, elle ne revient que si le fichier est chargé de nouveau.
+    expect(charger(ctx, fichier()).ajoutes).toMatchObject({ pieces: 1, paiements: 1 })
   })
 
   test('recharger n’ajoute que le nouveau et respecte les corrections faites entre-temps', () => {

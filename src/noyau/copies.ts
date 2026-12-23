@@ -1,14 +1,14 @@
 import type { Contexte } from './base'
 import { rangerDevis } from './devis'
-import { copiesEnAttente, noterAttente } from './fichiers'
+import { copiesEnAttente, noterAttente, retirerCopies } from './fichiers'
 import { rangerPiece } from './pieces'
 
 /**
  * Refait les copies restées en attente : dossier en ligne indisponible, disque débranché, coupure pendant l'émission,
- * projet qui n'avait pas encore de dossier. Rend les pannes qui durent.
+ * projet qui n'avait pas encore de dossier. Retire aussi celles d'un document supprimé. Rend les pannes qui durent.
  */
 export function refaireCopies(ctx: Contexte): string[] {
-  const pannes = new Set<string>()
+  const pannes = new Set<string>(retirerCopies(ctx))
   for (const { sorte, id, reste } of copiesEnAttente(ctx)) {
     // Un document disparu, par exemple après le retour à une ancienne sauvegarde, n'a plus rien à ranger.
     if (!ctx.base.une(`SELECT 1 FROM ${sorte === 'piece' ? 'pieces' : 'devis'} WHERE id = ? AND statut <> 'brouillon'`, id)) {

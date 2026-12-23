@@ -78,6 +78,13 @@ export function App() {
     return {
       aller: (p, suite) => void partir(() => { setPile((x) => [...x.slice(-20), p]); if (suite) annoncer(suite.texte, suite.erreur) }),
       retour: () => void partir(() => setPile((x) => (x.length > 1 ? x.slice(0, -1) : [{ ecran: 'accueil' }]))),
+      quitterSupprime: (texte, erreur) => void partir(() => {
+        setPile((x) => {
+          const fin = x.findLastIndex((p) => p.ecran !== x.at(-1)!.ecran)
+          return fin >= 0 ? x.slice(0, fin + 1) : [{ ecran: 'accueil' }]
+        })
+        annoncer(texte, erreur)
+      }),
       annoncer,
       avantDePartir: (action) => { garde.current = action },
     }

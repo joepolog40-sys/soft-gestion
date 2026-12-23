@@ -7,6 +7,7 @@ import { ecrireExcelSecours } from '../src/noyau/excel'
 import { noterAttente } from '../src/noyau/fichiers'
 import { creerPiece } from '../src/noyau/pieces'
 import { enregistrerReglages } from '../src/noyau/reglages'
+import { supprimerEmise } from '../src/noyau/retrait'
 import { sauvegarderJour } from '../src/noyau/sauvegarde'
 import { REGLAGES_TEST, client, contexte, dossierTemporaire, emettre, projet } from './aide'
 
@@ -70,4 +71,18 @@ surWindows('PDF ouvert dans un autre programme : la copie attend, sans doublon e
   await liberer()
   expect(refaireCopies(ctx)).toEqual([])
   expect(readdirSync(join(dossier, 'F40'))).toEqual(['DA1_F40.pdf'])
+}, 30_000)
+
+surWindows('facture supprimée pendant que son PDF est ouvert : c’est dit, et la copie est retirée ensuite', async () => {
+  const ctx = contexte()
+  const comptabilite = dossierTemporaire()
+  enregistrerReglages(ctx, { ...REGLAGES_TEST, dossiers: { ...REGLAGES_TEST.dossiers, comptabilite } })
+  const p = projet(ctx, client(ctx).id)
+  const f = await emettre(ctx, creerPiece(ctx, { type: 'DA', projetId: p.id, base: { sorte: 'montant', montant: 10000, description: 'Acompte' } }).id)
+  const [nom] = readdirSync(join(comptabilite, '2026'))
+  const liberer = await verrouiller(join(comptabilite, '2026', nom!))
+  expect(supprimerEmise(ctx, f.id).join()).toMatch(/F40 DA1 n'a pas pu être retiré.*S'il est ouvert, fermez-le/)
+  await liberer()
+  expect(refaireCopies(ctx)).toEqual([])
+  expect(readdirSync(join(comptabilite, '2026'))).toEqual([])
 }, 30_000)

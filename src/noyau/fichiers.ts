@@ -1,4 +1,5 @@
-import { existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { typeCourt } from '../commun/pieces'
 import type { Client, PieceBase, Projet } from '../commun/types'
@@ -32,6 +33,17 @@ export function ecrireSansEcraser(dossier: string, nom: string, contenu: Uint8Ar
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
     }
+  }
+}
+
+/**
+ * Garde l'original d'un PDF émis dans les données, sous son nom exact. Si ce nom est pris, par exemple par le PDF d'avant un
+ * retour en brouillon, il va dans un sous-dossier : le fichier joint à un e-mail ne s'appelle jamais « … (2).pdf ».
+ */
+export function archiver(donnees: string, sousDossier: string, nom: string, contenu: Uint8Array): string {
+  for (let n = 1; ; n++) {
+    const sous = n === 1 ? sousDossier : join(sousDossier, String(n))
+    if (!existsSync(join(donnees, sous, nom))) return join(sous, ecrireSansEcraser(join(donnees, sous), nom, contenu))
   }
 }
 
@@ -99,4 +111,78 @@ export function copierDansDossiers(
     }
   }
   return echecs
+}
+
+// ---------------------------------------------------------------- Copies à retirer
+
+/** Dossier où une copie a pu être rangée. */
+export interface EmplacementCopie { racine: string; sous: string }
+
+/** Copies d'un document remis en brouillon ou supprimé, reconnues à leur contenu exact. */
+interface CopieARetirer { nom: string; sha256: string; taille: number | null; dossiers: EmplacementCopie[] }
+
+const A_RETIRER = 'copiesARetirer'
+
+function copiesARetirer(ctx: Contexte): CopieARetirer[] {
+  const lue = ctx.base.une<{ valeur: string }>('SELECT valeur FROM reglages WHERE cle = ?', A_RETIRER)
+  return lue ? (JSON.parse(lue.valeur) as CopieARetirer[]) : []
+}
+
+function garderARetirer(ctx: Contexte, liste: CopieARetirer[]): void {
+  if (!liste.length) ctx.base.executer('DELETE FROM reglages WHERE cle = ?', A_RETIRER)
+  else ctx.base.executer('INSERT INTO reglages (cle, valeur) VALUES (?, ?) ON CONFLICT (cle) DO UPDATE SET valeur = excluded.valeur', A_RETIRER, JSON.stringify(liste))
+}
+
+/** À noter dans la transaction du retrait : même après une coupure, les copies seront retirées. */
+export function noterRetrait(ctx: Contexte, nom: string, d: { pdfFichier: string | null; pdfSha256: string | null }, dossiers: EmplacementCopie[]): void {
+  if (!d.pdfFichier || !d.pdfSha256 || !dossiers.length) return
+  const taille = statSync(join(ctx.dossier, d.pdfFichier), { throwIfNoEntry: false })?.size ?? null
+  garderARetirer(ctx, [...copiesARetirer(ctx), { nom, sha256: d.pdfSha256, taille, dossiers }])
+}
+
+/** Où `copierDansDossiers` range les copies de cette pièce. */
+export function dossiersPiece(ctx: Contexte, p: PieceBase, date: string, client: Client, projet: Projet | null): EmplacementCopie[] {
+  const avec = dossierFactures(ctx, client, projet)
+  const comptabilite = dossierComptabilite(ctx)
+  return [
+    ...(avec ? [{ racine: avec.racine, sous: `F${p.numero}` }] : []),
+    ...(comptabilite ? [{ racine: comptabilite, sous: date.slice(0, 4) }] : []),
+  ]
+}
+
+const empreinte = (chemin: string) => createHash('sha256').update(readFileSync(chemin)).digest('hex')
+
+/** Retire les copies identiques au PDF d'origine. Un autre fichier, même du même nom, n'est jamais touché. Rend ce qui reste à faire. */
+export function retirerCopies(ctx: Contexte): string[] {
+  const liste = copiesARetirer(ctx)
+  if (!liste.length) return []
+  const messages: string[] = []
+  const reste: CopieARetirer[] = []
+  for (const c of liste) {
+    // Émis de nouveau à l'identique : ces copies sont les siennes.
+    if (ctx.base.une("SELECT 1 FROM pieces WHERE pdf_sha256 = ? UNION ALL SELECT 1 FROM devis WHERE pdf_sha256 = ?", c.sha256, c.sha256)) continue
+    const dossiers = c.dossiers.filter(({ racine, sous }) => {
+      const dossier = join(racine, sous)
+      try {
+        if (!existsSync(racine)) throw new Error('dossier introuvable')
+        if (!existsSync(dossier)) return false
+        for (const nom of readdirSync(dossier)) {
+          const chemin = join(dossier, nom)
+          if (!/\.pdf$/i.test(nom)) continue
+          const infos = statSync(chemin)
+          // La taille d'abord : un fichier resté en ligne n'est pas téléchargé pour rien.
+          if (infos.isFile() && (c.taille === null || infos.size === c.taille) && empreinte(chemin) === c.sha256) unlinkSync(chemin)
+        }
+        // Le dossier « F77 » d'une facture qui n'existe plus s'en va s'il est vide.
+        if (/^F\d/.test(sous) && !readdirSync(dossier).length) rmdirSync(dossier)
+        return false
+      } catch (e) {
+        messages.push(`Le PDF de ${c.nom} n'a pas pu être retiré (${dossier}) : ${(e as Error).message}. S'il est ouvert, fermez-le. Le logiciel réessaiera.`)
+        return true
+      }
+    })
+    if (dossiers.length) reste.push({ ...c, dossiers })
+  }
+  ctx.base.transaction(() => garderARetirer(ctx, reste))
+  return messages
 }

@@ -1,6 +1,6 @@
 import type {
   AcceptationDevis, BilanSaisi, BrouillonSaisi, ClientSaisi, DepenseSaisie, DevisSaisi, FiltreHeures, HeureSaisie, NouveauDevis, NouvellePiece, Paiement, ProjetSaisi, Reglages,
-  SorteDossier,
+  SorteDossier, SorteRetrait,
 } from '../commun/types'
 import { lireAccueil } from './accueil'
 import type { Contexte } from './base'
@@ -8,19 +8,22 @@ import { anneesBilan, enregistrerBilan, lireBilan } from './bilan'
 import { enregistrerClient, lireClient, listerClients, supprimerClient } from './clients'
 import {
   accepterDevis, controlerDevis, corrigerDevis, creerDevis, dupliquerDevis, emettreDevis, enregistrerDevis, lireDevisDetail, listerDevis,
-  pdfDeDevis, refuserDevis, rouvrirDevis, supprimerDevis,
+  pdfDeDevis, refuserDevis, rouvrirDevis,
 } from './devis'
 import { enregistrerDepense, listerDepenses, supprimerDepense } from './depenses'
 import { refaireCopies } from './copies'
 import { changerReglages, problemesDossiers, proposerDossierClient, proposerDossierProjet, relierDossiers } from './dossiers'
 import { enregistrerHeure, listerHeures, supprimerHeure } from './heures'
 import {
-  actualiserBrouillon, annulerAvoir, controlerPiece, corrigerPiece, creerAvoir, creerPiece, emettrePiece, enregistrerBrouillon,
-  enregistrerPaiement, heuresADemander, lirePieceDetail, listerPieces, pdfDePiece, prochainNumero, supprimerBrouillon, supprimerPaiement,
+  actualiserBrouillon, annulerAvoir, annulerPaiements, controlerPiece, corrigerPiece, creerAvoir, creerPiece, emettrePiece, enregistrerBrouillon,
+  enregistrerPaiement, heuresADemander, lirePieceDetail, listerPieces, pdfDePiece, prochainNumero, supprimerPaiement,
 } from './pieces'
 import { enregistrerProjet, lireProjetDetail, listerProjets, supprimerProjet } from './projets'
 import { lireReglages } from './reglages'
 import { reprendre } from './reprise'
+import {
+  prevoirRetrait, prevoirRetraitDevis, remettreDevisEnBrouillon, remettreEnBrouillon, supprimerBrouillon, supprimerDevis, supprimerDevisEmis, supprimerEmise,
+} from './retrait'
 import { listerSauvegardes } from './sauvegarde'
 
 /** Tout ce que les écrans peuvent demander. `lecture` ne change rien aux données, `ecriture` oui. */
@@ -40,10 +43,12 @@ export function creerApi(ctx: Contexte) {
       pieces: (filtre: { projetId?: number; clientId?: number } = {}) => listerPieces(ctx, filtre),
       piece: (id: number) => lirePieceDetail(ctx, id),
       controle: (id: number) => controlerPiece(ctx, id),
+      retrait: (id: number, sorte: SorteRetrait) => prevoirRetrait(ctx, id, sorte),
       pdf: (id: number) => pdfDePiece(ctx, id),
       listeDevis: (filtre: { projetId?: number; clientId?: number } = {}) => listerDevis(ctx, filtre),
       devis: (id: number) => lireDevisDetail(ctx, id),
       controleDevis: (id: number) => controlerDevis(ctx, id),
+      retraitDevis: (id: number, sorte: SorteRetrait) => prevoirRetraitDevis(ctx, id, sorte),
       pdfDevis: (id: number) => pdfDeDevis(ctx, id),
       depenses: () => listerDepenses(ctx),
       bilan: (annee: number) => lireBilan(ctx, annee),
@@ -68,15 +73,20 @@ export function creerApi(ctx: Contexte) {
       enregistrerBrouillon: (id: number, b: BrouillonSaisi) => enregistrerBrouillon(ctx, id, b),
       actualiserBrouillon: (id: number) => actualiserBrouillon(ctx, id),
       supprimerBrouillon: (id: number) => supprimerBrouillon(ctx, id),
+      remettreEnBrouillon: (id: number) => remettreEnBrouillon(ctx, id),
+      supprimerEmise: (id: number) => supprimerEmise(ctx, id),
       emettrePiece: (id: number) => emettrePiece(ctx, id),
       corrigerPiece: (id: number) => corrigerPiece(ctx, id),
       creerAvoir: (id: number) => creerAvoir(ctx, id),
       annulerAvoir: (id: number) => annulerAvoir(ctx, id),
       enregistrerPaiement: (p: Omit<Paiement, 'id'> & { date: string }) => enregistrerPaiement(ctx, p),
+      annulerPaiements: (id: number) => annulerPaiements(ctx, id),
       supprimerPaiement: (id: number) => supprimerPaiement(ctx, id),
       creerDevis: (n: NouveauDevis) => creerDevis(ctx, n),
       enregistrerDevis: (id: number, d: DevisSaisi) => enregistrerDevis(ctx, id, d),
       supprimerDevis: (id: number) => supprimerDevis(ctx, id),
+      remettreDevisEnBrouillon: (id: number) => remettreDevisEnBrouillon(ctx, id),
+      supprimerDevisEmis: (id: number) => supprimerDevisEmis(ctx, id),
       dupliquerDevis: (id: number, clientId: number) => dupliquerDevis(ctx, id, clientId),
       emettreDevis: (id: number) => emettreDevis(ctx, id),
       corrigerDevis: (id: number) => corrigerDevis(ctx, id),

@@ -12,22 +12,23 @@ import { ErreurMetier, noter, type Contexte } from './base'
 import { lireClient } from './clients'
 import type { ContenuDevis, SectionImprimee } from './contenu'
 import { dossierEcriture, dossierFactures } from './dossiers'
-import { ecrireSansEcraser, nomPropre, noterAttente, ranger, SANS_DOSSIER, type EchecCopie } from './fichiers'
+import { archiver, nomPropre, noterAttente, ranger, SANS_DOSSIER, type EchecCopie, type EmplacementCopie } from './fichiers'
 import { genererPdfDevis } from './pdfDevis'
 import { creerPiece } from './pieces'
 import { enregistrerProjet, lireProjet, lireProjetDetail } from './projets'
 import { lireReglages } from './reglages'
 
-type LigneBase = Omit<DevisDetail, 'nom' | 'clientNom' | 'descriptif' | 'totalCents' | 'aPartirDe' | 'lignes' | 'projetNom' | 'corrige' | 'remplacePar' | 'factureSur'> & {
+export type LigneBase = Omit<DevisDetail, 'nom' | 'clientNom' | 'descriptif' | 'totalCents' | 'aPartirDe' | 'lignes' | 'projetNom' | 'corrige' | 'remplacePar' | 'factureSur'> & {
   totalCents: number | null
   accepteCents: number | null
   contenu: string | null
   pdfFichier: string | null
+  pdfSha256: string | null
 }
 
 // ---------------------------------------------------------------- Lecture
 
-function lireBase(ctx: Contexte, id: number): LigneBase {
+export function lireBase(ctx: Contexte, id: number): LigneBase {
   const d = ctx.base.une<LigneBase>('SELECT * FROM devis WHERE id = ?', id)
   if (!d) throw new ErreurMetier("Ce devis n'existe plus.")
   return d
@@ -81,13 +82,13 @@ export function lireDevisDetail(ctx: Contexte, id: number): DevisDetail {
     rabaisType: d.rabaisType, rabaisValeur: d.rabaisValeur, rabaisLibelle: d.rabaisLibelle, arrondi: d.arrondi, corrigeId: d.corrigeId,
     lignes: lireLignes(ctx, id),
     projetNom: d.projetId === null ? null : nomProjet(lireProjet(ctx, d.projetId)),
-    corrige: precedente && { id: precedente.id, nom: nomDevis(precedente) },
+    corrige: precedente && { id: precedente.id, nom: nomDevis(precedente), statut: precedente.statut },
     remplacePar: suivante ? { id: suivante.id, nom: nomDevis(suivante), statut: suivante.statut } : null,
     factureSur: facture ? { id: facture.id, nom: nomPiece(facture) } : null,
   }
 }
 
-const factureDuDevis = (ctx: Contexte, id: number): PieceBase | undefined =>
+export const factureDuDevis = (ctx: Contexte, id: number): PieceBase | undefined =>
   ctx.base.une<PieceBase>("SELECT f.* FROM lignes l JOIN pieces f ON f.id = l.piece_id WHERE l.devis_id = ? AND f.statut = 'emise'", id)
 
 // ---------------------------------------------------------------- Création et modification
@@ -187,14 +188,6 @@ export function enregistrerDevis(ctx: Contexte, id: number, saisi: DevisSaisi): 
       ? { ...LIGNE, type: 'titre', description: l.description, quantite: 0, choix: l.choix }
       : { ...LIGNE, description: l.description, unite: l.unite, quantite: l.quantite, prix: l.prix })))
     return lireDevisDetail(ctx, id)
-  })
-}
-
-export function supprimerDevis(ctx: Contexte, id: number): void {
-  const d = lireBrouillon(ctx, id)
-  ctx.base.transaction(() => {
-    ctx.base.executer('DELETE FROM devis WHERE id = ?', id)
-    noter(ctx, 'devis', id, 'brouillon supprimé', { nom: nomDevis(d) })
   })
 }
 
@@ -303,6 +296,13 @@ export function rangerDevis(ctx: Contexte, id: number): EchecCopie[] {
   return echecs
 }
 
+/** Où une copie de ce devis a pu être rangée : chez le client avant l'accord, puis avec le projet. */
+export function dossiersDevis(ctx: Contexte, d: LigneBase): EmplacementCopie[] {
+  const client = lireClient(ctx, d.clientId)
+  const racines = [d.projetId === null ? null : dossierEcriture(ctx, client, lireProjet(ctx, d.projetId)), dossierFactures(ctx, client, null)?.racine]
+  return [...new Set(racines)].flatMap((racine) => (racine ? ['01_Offres', 'Devis'].map((sous) => ({ racine, sous })) : []))
+}
+
 /** Fige le devis : montants, date et PDF ne changent plus. */
 export async function emettreDevis(ctx: Contexte, id: number): Promise<{ devis: DevisDetail; avertissements: string[] }> {
   const d = lireBrouillon(ctx, id)
@@ -313,7 +313,7 @@ export async function emettreDevis(ctx: Contexte, id: number): Promise<{ devis: 
   const pdf = await genererPdfDevis(contenu, lireReglages(ctx).logo)
   const sousDossier = join('devis', contenu.date.slice(0, 4))
   // Écrit avant l'émission : un devis émis a toujours son PDF.
-  const relatif = join(sousDossier, ecrireSansEcraser(join(ctx.dossier, sousDossier), nomFichierDevis(ctx, d), pdf))
+  const relatif = archiver(ctx.dossier, sousDossier, nomFichierDevis(ctx, d), pdf)
   try {
     ctx.base.transaction(() => {
       // La création du PDF prend un instant : rien ne doit avoir changé entre-temps.

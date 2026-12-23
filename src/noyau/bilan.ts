@@ -137,6 +137,12 @@ function alertes(ctx: Contexte, annee: number, factureCents: number): string[] {
     SELECT f.*, substr(j.quand, 1, 4) AS annule FROM pieces f JOIN journal j ON j.objet = 'piece' AND j.objet_id = f.id AND j.action = 'avoir annulé'
     WHERE f.type = 'AV' AND f.statut = 'remplacee' AND substr(f.date, 1, 4) = ? AND substr(j.quand, 1, 4) <> ?`, String(annee), String(annee)))
     messages.push(`${nomPiece(p)}, daté du ${formaterDate(p.date)}, a été annulé en ${p.annule} : le montant facturé en ${annee} a augmenté d'autant.`)
+  // Une facture retirée après la fin de l'année change des chiffres peut-être déjà déclarés.
+  for (const p of ctx.base.toutes<{ nom: string; date: string; action: string; jour: string }>(`
+    SELECT json_extract(detail, '$.nom') AS nom, json_extract(detail, '$.date') AS date, action, substr(quand, 1, 10) AS jour FROM journal
+    WHERE objet = 'piece' AND (action = 'remise en brouillon' OR (action = 'supprimée' AND json_extract(detail, '$.statut') = 'emise'))
+      AND substr(json_extract(detail, '$.date'), 1, 4) = ? AND substr(quand, 1, 4) > ? ORDER BY id`, String(annee), String(annee)))
+    messages.push(`${p.nom}, datée du ${formaterDate(p.date)}, a été ${p.action} le ${formaterDate(p.jour)} : les chiffres de ${annee} ont changé depuis.`)
   const brouillons = ctx.base.une<{ n: number }>(
     "SELECT count(*) AS n FROM pieces WHERE statut = 'brouillon' AND (date IS NULL OR date <= ?)", `${annee}-12-31`)!.n
   if (brouillons && annee <= Number(ctx.aujourdhui().slice(0, 4)))

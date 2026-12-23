@@ -137,12 +137,11 @@ export function reprendre(ctx: Contexte, texte: string): BilanReprise {
   const verifier = (condition: boolean, cle: string, quoi: string) => {
     if (!condition) throw new ErreurMetier(`Fichier incohérent : ${quoi} (${cle}).`)
   }
-  function ajouter<T extends Repris>(table: Table, liste: T[], action: (x: T) => number): void {
+  function ajouter<T extends Repris>(table: Table, liste: T[], action: (x: T) => number | null): void {
     for (const x of liste) {
       verifier(Boolean(x.cle), x.source, 'une clé manque')
       if (chercher(table, x.cle) !== undefined) { presents++; continue }
-      action(x)
-      ajoutes[table]++
+      if (action(x) !== null) ajoutes[table]++
     }
   }
   const garderPdf = (sorte: 'factures' | 'devis', annee: string, nom: string, base64: string | undefined) => {
@@ -236,8 +235,11 @@ export function reprendre(ctx: Contexte, texte: string): BilanReprise {
 
       ajouter('paiements', f.paiements, (v) => {
         verifier(v.date === null || estDate(v.date), v.cle, "la date d'un paiement n'est pas valable")
+        const pieceId = trouver('pieces', v.piece, v.cle)
+        // Facture remise en brouillon depuis : le paiement se note après sa nouvelle émission.
+        if (ctx.base.une("SELECT 1 FROM pieces WHERE id = ? AND statut <> 'emise'", pieceId)) return null
         return ctx.base.inserer('paiements', {
-          pieceId: trouver('pieces', v.piece, v.cle), date: v.date, montant: v.montant, note: v.note, source: v.source, cleImport: v.cle,
+          pieceId, date: v.date, montant: v.montant, note: v.note, source: v.source, cleImport: v.cle,
         })
       })
       noter(ctx, 'reprise', 0, 'données reprises', { ajoutes, presents })

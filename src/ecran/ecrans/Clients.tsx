@@ -7,6 +7,7 @@ import type { Client, ClientSaisi, Enregistre, SorteDossier } from '../../commun
 import { ecriture, lecture, useDonnees } from '../api'
 import { ApercuDossier, Bouton, Champ, ChampEntier, Confirmer, Entete, Modale, TableauDevis, TableauPieces, Texte, useAction } from '../composants'
 import { useNavigation } from '../navigation'
+import { enumerer, Impossible } from '../retrait'
 
 export const NOUVEAU_CLIENT: ClientSaisi = {
   nom: '', code: '', rue: '', numeroRue: '', npa: '', localite: '', pays: 'CH', email: '', telephone: '', notes: '', delaiJours: null, archive: false,
@@ -107,10 +108,11 @@ export function FicheClient({ id }: { id: number }) {
   if (erreur) return <p className="vide">{erreur}</p>
   if (!c || !projets || !pieces || !devis) return null
   const siens = projets.filter((p) => p.clientId === id)
+  const lie = enumerer([[siens.length, 'projet', 'projets'], [devis.length, 'devis', 'devis'], [pieces.length, 'facture', 'factures']])
   return (
     <>
       <Entete retour="Retour" titre={c.nom} sous={[[c.rue, c.numeroRue].filter(Boolean).join(' '), [c.npa, c.localite].filter(Boolean).join(' '), c.telephone, c.email].filter(Boolean).join('  ·  ')}>
-        {!siens.length && !pieces.length && !devis.length && <Bouton discret onClick={() => setOuvert('supprimer')}>Supprimer</Bouton>}
+        <Bouton discret onClick={() => setOuvert('supprimer')}>Supprimer</Bouton>
         <Bouton onClick={() => void lancer(async () => { await ecriture.enregistrerClient({ ...c, archive: !c.archive }); nav.annoncer(c.archive ? 'Client réactivé.' : 'Client archivé.') })}>{c.archive ? 'Réactiver' : 'Archiver'}</Bouton>
         <Bouton onClick={() => setOuvert('modifier')}>Modifier</Bouton>
       </Entete>
@@ -128,8 +130,10 @@ export function FicheClient({ id }: { id: number }) {
       </section>
       <section className="carte"><h2>Factures</h2><TableauPieces pieces={pieces} aujourdhui={dateLocale(new Date())} vide="Aucune facture pour ce client." /></section>
       {ouvert === 'modifier' && <FormulaireClient depart={c} onFermer={() => setOuvert(null)} onFait={() => setOuvert(null)} />}
-      {ouvert === 'supprimer' && <Confirmer titre="Supprimer ce client ?" texte={<p>{c.nom} sera supprimé définitivement.</p>} bouton="Supprimer" danger onNon={() => setOuvert(null)}
-        onOui={async () => { await ecriture.supprimerClient(id); nav.retour() }} />}
+      {ouvert === 'supprimer' && lie && <Impossible titre="Ce client a encore des données" onFermer={() => setOuvert(null)}
+        raison={`${c.nom} a ${lie}. Supprimez-les d'abord. Pour cacher ce client sans rien perdre, cliquez plutôt sur « Archiver ».`} />}
+      {ouvert === 'supprimer' && !lie && <Confirmer titre="Supprimer ce client ?" texte={<p>{c.nom} sera supprimé définitivement.</p>} bouton="Supprimer" danger onNon={() => setOuvert(null)}
+        onOui={async () => { await ecriture.supprimerClient(id); nav.quitterSupprime('Client supprimé.') }} />}
     </>
   )
 }

@@ -6,6 +6,7 @@ import { lireClient } from './clients'
 import { listerDevis } from './devis'
 import { creerDossierProjet } from './dossiers'
 import { listerPieces } from './pieces'
+import { sauvegarderAvant } from './sauvegarde'
 import { AVOIR_SQL, tarifSql } from './soldes'
 
 const COLONNES = `p.id, p.client_id, p.numero, p.client_final, p.lieu, p.objet, p.reference, p.type, p.mode,
@@ -162,15 +163,18 @@ function enregistrerEtapes(ctx: Contexte, projetId: number, etapes: ProjetSaisi[
   })
 }
 
+/** Supprime un projet sans facture, avec ses heures. */
 export function supprimerProjet(ctx: Contexte, id: number): void {
   const p = lireProjet(ctx, id)
-  if (ctx.base.une('SELECT 1 FROM heures WHERE projet_id = ? UNION ALL SELECT 1 FROM pieces WHERE projet_id = ?', id, id))
-    throw new ErreurMetier('Ce projet a des heures ou des factures. Archivez-le pour le cacher sans rien perdre.')
+  if (ctx.base.une('SELECT 1 FROM pieces WHERE projet_id = ?', id))
+    throw new ErreurMetier("Ce projet a des factures ou des acomptes. Supprimez-les d'abord, ou archivez le projet pour le cacher sans rien perdre.")
   if (ctx.base.une("SELECT 1 FROM devis WHERE projet_id = ? AND statut = 'accepte'", id))
     throw new ErreurMetier("Ce projet a un devis accepté. Annulez d'abord l'acceptation, ou archivez le projet.")
+  if (ctx.base.une('SELECT 1 FROM heures WHERE projet_id = ?', id)) sauvegarderAvant(ctx)
   ctx.base.transaction(() => {
     ctx.base.executer('UPDATE devis SET projet_id = NULL WHERE projet_id = ?', id)
+    noter(ctx, 'projet', id, 'supprimé', { nom: nomProjet(p), heures: ctx.base.toutes('SELECT * FROM heures WHERE projet_id = ? ORDER BY date, id', id) })
+    ctx.base.executer('DELETE FROM heures WHERE projet_id = ?', id)
     ctx.base.executer('DELETE FROM projets WHERE id = ?', id)
-    noter(ctx, 'projet', id, 'supprimé', { nom: nomProjet(p) })
   })
 }

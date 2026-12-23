@@ -19,6 +19,8 @@ export interface Navigation {
   /** `annonce` : message à montrer sur le nouvel écran, les précédents étant effacés. */
   aller: (page: Page, annonce?: { texte: string; erreur?: boolean } | undefined) => void
   retour: () => void
+  /** Après une suppression : revient au dernier écran d'une autre sorte, car les fiches voisines ont pu disparaître aussi. */
+  quitterSupprime: (texte: string, erreur?: boolean) => void
   /** Message bref en bas de l'écran. */
   annoncer: (texte: string, erreur?: boolean) => void
   /** Attendre qu'un brouillon soit enregistré avant de quitter l'écran. */

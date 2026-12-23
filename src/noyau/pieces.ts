@@ -13,24 +13,25 @@ import { ErreurMetier, noter, type Contexte } from './base'
 import { lireClient } from './clients'
 import type { ContenuPiece, Decompte } from './contenu'
 import { devisAFacturer, lignesDuDevis } from './devis'
-import { copierDansDossiers, ecrireSansEcraser, nomFichierArchive, noterAttente, type EchecCopie, type LieuCopie } from './fichiers'
+import { archiver, copierDansDossiers, nomFichierArchive, noterAttente, type EchecCopie, type LieuCopie } from './fichiers'
 import { genererPdf } from './pdf'
 import { lireEtapes, lireProjet } from './projets'
 import { lireReglages } from './reglages'
 import { AVOIR_SQL, PAYE_SQL, tarifSql } from './soldes'
 
-type LignePiece = PieceBase & Pick<PieceDetail,
+export type LignePiece = PieceBase & Pick<PieceDetail,
   | 'texte' | 'phraseFin' | 'rabaisType' | 'rabaisValeur' | 'rabaisLibelle' | 'arrondi' | 'joindreHeures' | 'montrerNc' | 'baseHeures'> & {
   etapesChoisies: string | null
   echeance: string | null
   totalCents: number | null
   contenu: string | null
   pdfFichier: string | null
+  pdfSha256: string | null
 }
 
 const COLONNES_LIGNE = 'type, description, unite, quantite, prix, origine, etape_id, acompte_id, modifiee, quantite_notee, devis_id'
 
-function lirePiece(ctx: Contexte, id: number): LignePiece {
+export function lirePiece(ctx: Contexte, id: number): LignePiece {
   const p = ctx.base.une<LignePiece>('SELECT * FROM pieces WHERE id = ?', id)
   if (!p) throw new ErreurMetier("Cette facture n'existe plus.")
   return p
@@ -95,6 +96,7 @@ function resumer(ctx: Contexte, condition: string, ...params: number[]): PieceRe
 export function lirePieceDetail(ctx: Contexte, id: number): PieceDetail {
   const p = lirePiece(ctx, id)
   const resume = resumer(ctx, 'f.id = ?', id)[0]!
+  const corrigee = p.corrigeId === null ? null : lirePiece(ctx, p.corrigeId)
   const nommee = (l: PieceBase | undefined) => (l ? { id: l.id, nom: nomPiece(l) } : null)
   return {
     ...resume,
@@ -112,7 +114,7 @@ export function lirePieceDetail(ctx: Contexte, id: number): PieceDetail {
     avoirs: resumer(ctx, "f.corrige_id = ? AND f.type = 'AV'", id)
       .map((a) => ({ id: a.id, nom: a.nom, totalCents: a.totalCents, statut: a.statut })),
     remplaceePar: nommee(ctx.base.une<PieceBase>("SELECT * FROM pieces WHERE corrige_id = ? AND type <> 'AV'", id)),
-    corrige: p.corrigeId === null ? null : nommee(lirePiece(ctx, p.corrigeId)),
+    corrige: corrigee && { id: corrigee.id, nom: nomPiece(corrigee), statut: corrigee.statut },
     aActualiser: p.statut === 'brouillon' ? ecarts(ctx, p) : [],
     pdfPresent: p.pdfFichier !== null,
   }
@@ -366,7 +368,7 @@ export function prochainNumero(ctx: Contexte): number {
 function numeroPourProjet(ctx: Contexte, projetId: number): string {
   const ouvert = ctx.base.une<{ numero: string }>(`
     SELECT f.numero FROM pieces f WHERE f.projet_id = ? AND f.type IN ('DA', 'FF') AND f.statut <> 'remplacee'
-      AND NOT EXISTS (SELECT 1 FROM pieces ff WHERE ff.projet_id = f.projet_id AND ff.numero = f.numero AND ff.type = 'FF' AND ff.statut <> 'brouillon')
+      AND NOT EXISTS (SELECT 1 FROM pieces ff WHERE ff.projet_id = f.projet_id AND ff.numero = f.numero AND ff.type = 'FF' AND ff.statut = 'emise')
     ORDER BY f.id DESC`, projetId)
   return ouvert?.numero ?? String(prochainNumero(ctx))
 }
@@ -420,7 +422,7 @@ const dejaFacture = (ctx: Contexte, projetId: number) =>
   ctx.base.une("SELECT 1 FROM pieces WHERE projet_id = ? AND type = 'FF' AND statut = 'emise'", projetId) !== undefined
 
 /** Facture finale émise qui a déjà déduit cette demande d'acompte. */
-function deduiteSur(ctx: Contexte, id: number): PieceBase | undefined {
+export function deduiteSur(ctx: Contexte, id: number): PieceBase | undefined {
   return ctx.base.une<PieceBase>(`
     SELECT f.* FROM lignes l JOIN pieces f ON f.id = l.piece_id WHERE l.acompte_id = ? AND f.statut = 'emise'`, id)
 }
@@ -487,14 +489,6 @@ export function annulerAvoir(ctx: Contexte, id: number): PieceDetail {
     noter(ctx, 'piece', id, 'avoir annulé')
   })
   return lirePieceDetail(ctx, id)
-}
-
-export function supprimerBrouillon(ctx: Contexte, id: number): void {
-  const p = lireBrouillon(ctx, id)
-  ctx.base.transaction(() => {
-    ctx.base.executer('DELETE FROM pieces WHERE id = ?', id)
-    noter(ctx, 'piece', id, 'brouillon supprimé', { nom: nomPiece(p) })
-  })
 }
 
 // ---------------------------------------------------------------- Modification
@@ -709,8 +703,7 @@ export async function emettrePiece(ctx: Contexte, id: number): Promise<Emission>
   const projet = p.projetId === null ? null : lireProjet(ctx, p.projetId)
   const sousDossier = join('factures', contenu.date.slice(0, 4))
   // Écrit avant l'émission : une pièce émise a toujours son PDF.
-  const nomPdf = ecrireSansEcraser(join(ctx.dossier, sousDossier), nomFichierArchive(p, client, projet), pdf)
-  const relatif = join(sousDossier, nomPdf)
+  const relatif = archiver(ctx.dossier, sousDossier, nomFichierArchive(p, client, projet), pdf)
   try {
     figer()
   } catch (e) {
@@ -756,6 +749,14 @@ export function enregistrerPaiement(ctx: Contexte, saisi: Omit<Paiement, 'id'> &
     noter(ctx, 'paiement', id, 'enregistré', { piece: nomPiece(p), montant: saisi.montant, date: saisi.date })
   })
   return lirePieceDetail(ctx, p.id)
+}
+
+/** La facture redevient à encaisser en entier. */
+export function annulerPaiements(ctx: Contexte, pieceId: number): PieceDetail {
+  return ctx.base.transaction(() => {
+    for (const { id } of ctx.base.toutes<{ id: number }>('SELECT id FROM paiements WHERE piece_id = ?', pieceId)) supprimerPaiement(ctx, id)
+    return lirePieceDetail(ctx, pieceId)
+  })
 }
 
 export function supprimerPaiement(ctx: Contexte, id: number): PieceDetail {

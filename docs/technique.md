@@ -21,7 +21,7 @@ Une nouvelle fonction s'ajoute dans `src/noyau`, puis dans `src/noyau/api.ts` : 
 - Le total d'une pièce est toujours la somme des lignes affichées : `calculerTotaux` est le seul calcul.
 - Une pièce s'identifie par numéro, type, rang et version. `DA1`, `DA2` et `FF` d'un projet partagent le numéro.
 - Une FF ne part pas si un acompte déduit ou des heures comptées ont changé depuis sa préparation : il faut d'abord « Reprendre ».
-- Une pièce émise ne change plus : montant, date, heures jointes et PDF. Une correction est une nouvelle version, ou un avoir.
+- Une pièce émise ne change plus : montant, date, heures jointes et PDF. Une correction est une nouvelle version, ou un avoir. Sinon, elle repasse d'abord en brouillon (voir « Revenir en arrière »).
 - Une DA compte les heures qu'aucune autre pièce ne compte. Une FF compte toutes les heures du projet, puis déduit les DA réellement émises à leur montant figé. Des heures ajoutées ou changées après une DA arrivent donc toujours sur la FF.
 - Un nouveau tarif ne vaut que pour la suite. Celui des réglages sert aux nouveaux projets. Celui d'un projet vaut pour les heures qu'aucune pièce émise ne compte encore : les autres gardent le leur (`piece_heures.tarif_horaire`, `tarifSql`), y compris sur la FF qui déduit l'acompte et sur une version corrigée. Une étape a donc une ligne par tarif. Un brouillon garde ses prix et prévient, jusqu'à « Reprendre ».
 - Une année passée ne change pas quand un tarif, un prix convenu, un mode de facturation ou l'archivage d'un projet change : la table `conditions` garde ce qui valait à chaque date. Passer par `enregistrerProjet` ou `noterConditions` pour les modifier.
@@ -30,6 +30,19 @@ Une nouvelle fonction s'ajoute dans `src/noyau`, puis dans `src/noyau/api.ts` : 
 - Les heures NC sont notées et montrées, jamais facturées ni soustraites.
 - Aucun fichier existant n'est écrasé dans les dossiers de l'entreprise.
 - La structure des données peut changer, mais toute ancienne sauvegarde doit se recharger, complète et juste (voir « Anciennes sauvegardes »).
+
+## Revenir en arrière
+
+`src/noyau/retrait.ts`. Tout document émis peut repasser en brouillon ou être supprimé. `prevoirRetrait` dit à l'écran ce que cela change, ou ce qui l'empêche et quoi faire d'abord.
+
+- Rien n'est à libérer à la main : heures, acomptes, devis, numéros et totaux ne regardent que les pièces émises. Une nouvelle règle doit faire de même.
+- L'ordre est imposé : la FF avant la DA qu'elle déduit, l'avoir avant le retour en brouillon de sa facture, la FF puis la réponse du client avant le devis.
+- Une version corrigée remise en brouillon ne ranime pas l'ancienne : plus rien ne compte jusqu'à la nouvelle émission. La suppression emporte les anciennes versions, les avoirs et la correction en préparation.
+- Les paiements notés sont retirés. Pour seulement remettre une facture à encaisser : `annulerPaiements`.
+- Les copies du PDF sont retirées du projet et de la comptabilité, reconnues à leur empreinte. Un fichier différent n'est jamais touché. Ce qui échoue est réessayé (`copiesARetirer`), comme les copies en attente. L'original reste dans les données, et le nouveau PDF du même nom va dans un sous-dossier (`archiver`).
+- Avant une suppression, une copie de la base est faite dans `sauvegardes`, sur l'ordinateur seulement. Le contenu supprimé reste aussi dans `journal`.
+- Pour une année passée, l'écran prévient avant et le bilan de cette année le rappelle ensuite.
+- Un projet sans facture ni devis accepté se supprime avec ses heures.
 
 ## Dossiers de l'entreprise
 

@@ -244,6 +244,87 @@ test('au forfait, correction et avoir', async ({ l }) => {
   await expect(total(page)).toHaveText(/6.500,00.CHF/)
 })
 
+test('revenir en arrière : à encaisser, en brouillon, ou supprimé', async ({ l }) => {
+  const { page } = l
+  const dialogue = page.getByRole('dialog')
+  const confirmer = async (ouvrir: string, bouton: string) => {
+    await page.getByRole('button', { name: ouvrir, exact: true }).click()
+    await expect(dialogue.getByRole('button', { name: bouton, exact: true })).toBeVisible()
+    await affiche(page)
+    await dialogue.getByRole('button', { name: bouton, exact: true }).click()
+    await expect(dialogue).toHaveCount(0)
+  }
+  const projet = () => page.getByRole('button', { name: /^12345/ }).click()
+  const pieces = page.locator('section', { has: page.getByRole('heading', { name: 'Facturation' }) })
+  const acompte = async (nom: string) => {
+    await page.getByRole('button', { name: "Demande d'acompte" }).click()
+    await page.getByRole('button', { name: "Préparer l'acompte" }).click()
+    await emettre(page, nom)
+  }
+  await regler(page)
+  await creerProjet(page)
+  await noterHeures(page, { comptees: '4', etape: '1. Validation plans' })
+  await acompte('F77 DA1')
+  await projet()
+  await noterHeures(page, { comptees: '3', etape: '2. Production' })
+  await acompte('F77 DA2')
+
+  // L'acompte émis par erreur disparaît, et son montant redevient à facturer.
+  await page.getByRole('button', { name: 'Supprimer', exact: true }).click()
+  await expect(dialogue.getByText(/F77 DA2, 300,00.CHF, ne compte plus/)).toBeVisible()
+  await photo(page, 'supprimer-acompte')
+  await affiche(page)
+  await dialogue.getByRole('button', { name: 'Supprimer', exact: true }).click()
+  await expect(page.getByText('F77 DA2 : supprimé.')).toBeVisible()
+  await expect(page.locator('.reste strong')).toHaveText(/300,00.CHF/)
+  await expect(pieces.getByText('F77 DA2')).toHaveCount(0)
+
+  // Facture finale payée, puis remise à encaisser, puis en brouillon.
+  await page.getByRole('button', { name: 'Facture finale' }).click()
+  await emettre(page, 'F77 FF')
+  await page.getByRole('button', { name: 'Marquer payée' }).click()
+  await expect(page.getByText('Rien à recevoir.')).toBeVisible()
+  await photo(page, 'payee-une-erreur')
+  await confirmer('Remettre à encaisser', 'Remettre à encaisser')
+  await expect(page.getByLabel('Montant (CHF)')).toHaveValue('300,00')
+
+  // L'acompte est retenu par la facture finale : le logiciel dit quoi faire.
+  await projet()
+  await pieces.getByText('F77 DA1').click()
+  await page.getByRole('button', { name: 'Supprimer', exact: true }).click()
+  await expect(dialogue.getByText("Remettez d'abord F77 FF en brouillon, ou supprimez-la.")).toBeVisible()
+  await photo(page, 'pas-possible')
+  await affiche(page)
+  await dialogue.getByRole('button', { name: 'Fermer' }).last().click()
+  await projet()
+  await pieces.getByText('F77 FF').click()
+  await confirmer('Remettre en brouillon', 'Remettre en brouillon')
+  await expect(page.getByRole('button', { name: 'Émettre…' })).toBeVisible()
+  await expect(page.locator('.bandeau')).toHaveCount(0)
+  await page.getByLabel('Prix').last().fill('110')
+  await emettre(page, 'F77 FF')
+  await confirmer('Supprimer', 'Supprimer')
+
+  // Le projet dit ce qui le retient, puis s'en va avec ses heures. Le client aussi.
+  await page.getByRole('button', { name: 'Supprimer', exact: true }).first().click()
+  await expect(dialogue.getByText(/a 1 facture ou acompte\. Ouvrez-les/)).toBeVisible()
+  await affiche(page)
+  await dialogue.getByRole('button', { name: 'Fermer' }).last().click()
+  await pieces.getByText('F77 DA1').click()
+  await confirmer('Supprimer', 'Supprimer')
+  await expect(page.locator('.reste strong')).toHaveText(/700,00.CHF/)
+  await page.getByRole('button', { name: 'Supprimer', exact: true }).first().click()
+  await expect(dialogue.getByText('7 h notées')).toBeVisible()
+  await affiche(page)
+  await dialogue.getByRole('button', { name: 'Supprimer', exact: true }).click()
+  await expect(page.getByRole('cell', { name: /12345/ })).toHaveCount(0)
+  await menu(page, 'Clients')
+  await page.getByRole('cell', { name: 'Menuiserie Inventée SA' }).click()
+  await confirmer('Supprimer', 'Supprimer')
+  await expect(page.getByRole('cell', { name: 'Menuiserie Inventée SA' })).toHaveCount(0)
+  expect(readdirSync(join(l.dossier, 'donnees', 'sauvegardes')).length).toBeGreaterThan(0)
+})
+
 test('la saisie est protégée : frappe en cours, nombre illisible, facture incomplète', async ({ l }) => {
   let { page } = l
   await creerProjet(page)

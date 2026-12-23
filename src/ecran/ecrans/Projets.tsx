@@ -7,6 +7,7 @@ import type { Enregistre, NouvellePiece, ProjetDetail, ProjetSaisi, TypeProjet }
 import { bureau, ecriture, lecture, useDonnees } from '../api'
 import { ApercuDossier, Bouton, Champ, ChampMontant, ChampQuantite, Choix, Confirmer, Entete, Modale, TableauDevis, TableauPieces, Texte, TYPES_PROJET, useAction } from '../composants'
 import { useNavigation } from '../navigation'
+import { enumerer, Impossible } from '../retrait'
 import { FormulaireClient } from './Clients'
 import { SaisieHeure } from './SaisieHeure'
 import { TableauHeures } from './TableauHeures'
@@ -148,6 +149,8 @@ export function FicheProjet({ id }: { id: number }) {
   if (erreur) return <p className="vide">{erreur}</p>
   if (!p || !heures || !projets) return null
   const creer = (n: NouvellePiece) => lancer(async () => { const f = await ecriture.creerPiece(n); setOuvert(null); nav.aller({ ecran: 'piece', id: f.id }) })
+  const retenu = enumerer([[p.pieces.length, 'facture ou acompte', 'factures ou acomptes'], [p.devis.filter((d) => d.statut === 'accepte').length, 'devis accepté', 'devis acceptés']])
+  const somme = heures.reduce((s, h) => s + h.heuresC + h.heuresNc, 0)
   const finale = () => {
     const enPreparation = p.pieces.find((x) => x.type === 'FF' && x.statut === 'brouillon')
     if (enPreparation) nav.aller({ ecran: 'piece', id: enPreparation.id })
@@ -158,7 +161,7 @@ export function FicheProjet({ id }: { id: number }) {
     <>
       <Entete retour="Retour" titre={nomProjet(p)} sous={<><button type="button" className="lien" onClick={() => nav.aller({ ecran: 'client', id: p.clientId })}>{p.clientNom}</button>{p.reference && `  ·  ${p.reference}`}{'  ·  '}{TYPES_PROJET[p.type]}</>}>
         {p.dossier && <Bouton icone={<FolderOpen size={16} />} onClick={() => void lancer(async () => bureau.ouvrirDossier(await ecriture.trouverDossier(id)))}>Ouvrir le dossier</Bouton>}
-        {!heures.length && !p.pieces.length && <Bouton discret onClick={() => setOuvert('supprimer')}>Supprimer</Bouton>}
+        <Bouton discret onClick={() => setOuvert('supprimer')}>Supprimer</Bouton>
         <Bouton onClick={() => void lancer(async () => { await ecriture.enregistrerProjet({ ...p, archive: !p.archive }); nav.annoncer(p.archive ? 'Projet réactivé.' : 'Projet archivé.') })}>{p.archive ? 'Réactiver' : 'Archiver'}</Bouton>
         <Bouton onClick={() => setOuvert('modifier')}>Modifier</Bouton>
       </Entete>
@@ -197,8 +200,10 @@ export function FicheProjet({ id }: { id: number }) {
         <TableauHeures heures={heures} projets={projets} par="etape" projetFixe={id} vide="Aucune heure notée sur ce projet." />
       </section>
       {ouvert === 'modifier' && <FormulaireProjet projet={p} onFermer={() => setOuvert(null)} onFait={() => setOuvert(null)} />}
-      {ouvert === 'supprimer' && <Confirmer titre="Supprimer ce projet ?" texte={<p>{nomProjet(p)} sera supprimé définitivement. Son dossier reste en place.</p>} bouton="Supprimer" danger onNon={() => setOuvert(null)}
-        onOui={async () => { await ecriture.supprimerProjet(id); nav.retour() }} />}
+      {ouvert === 'supprimer' && retenu && <Impossible titre="Ce projet a encore des documents" onFermer={() => setOuvert(null)}
+        raison={`${nomProjet(p)} a ${retenu}. Ouvrez-les pour les supprimer d'abord${p.devis.some((d) => d.statut === 'accepte') ? ", et annulez la réponse du client sur le devis accepté" : ''}. Pour cacher ce projet sans rien perdre, cliquez plutôt sur « Archiver ».`} />}
+      {ouvert === 'supprimer' && !retenu && <Confirmer titre="Supprimer ce projet ?" texte={<p>{nomProjet(p)} sera supprimé définitivement{heures.length > 0 && <>, avec ses <strong>{formaterQuantite(somme)} h notées</strong> ({heures.length} ligne{heures.length > 1 && 's'})</>}. Son dossier reste en place.</p>} bouton="Supprimer" danger onNon={() => setOuvert(null)}
+        onOui={async () => { await ecriture.supprimerProjet(id); nav.quitterSupprime('Projet supprimé.') }} />}
       {ouvert === 'finale' && (
         <Modale titre="Facture finale" onFermer={() => setOuvert(null)} actions={<>
           <Bouton onClick={() => void creer({ type: 'FF', projetId: id, inclureHeures: true })}>Ajouter les heures</Bouton>

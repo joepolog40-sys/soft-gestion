@@ -217,6 +217,16 @@ export interface Paiement {
   note: string
 }
 
+/** Retour d'un document émis en brouillon, ou sa suppression. */
+export type SorteRetrait = 'brouillon' | 'suppression'
+
+export interface Retrait {
+  /** Pourquoi ce n'est pas possible, et quoi faire. */
+  empeche: string | null
+  consequences: string[]
+  attention: string[]
+}
+
 export interface PieceDetail extends PieceResume {
   texte: string
   phraseFin: string
@@ -232,7 +242,7 @@ export interface PieceDetail extends PieceResume {
   paiements: Paiement[]
   avoirs: { id: number; nom: string; totalCents: number; statut: StatutPiece }[]
   remplaceePar: { id: number; nom: string } | null
-  corrige: { id: number; nom: string } | null
+  corrige: { id: number; nom: string; statut: StatutPiece } | null
   /** Le brouillon ne correspond plus aux heures ou aux acomptes actuels. */
   aActualiser: string[]
   pdfPresent: boolean
@@ -309,7 +319,7 @@ export interface DevisDetail extends DevisResume {
   corrigeId: number | null
   lignes: LigneDevis[]
   projetNom: string | null
-  corrige: { id: number; nom: string } | null
+  corrige: { id: number; nom: string; statut: StatutDevis } | null
   remplacePar: { id: number; nom: string; statut: StatutDevis } | null
   /** Facture émise qui reprend ce devis. */
   factureSur: { id: number; nom: string } | null
