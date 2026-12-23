@@ -1,4 +1,6 @@
 import type { EventEmitter } from 'node:events'
+import { rmSync } from 'node:fs'
+import { ErreurMetier } from '../noyau/base'
 import type { EtatMiseAJour } from './pont'
 
 /** Ce qui est utilisé de `autoUpdater`, pour pouvoir le remplacer dans les tests. */
@@ -11,6 +13,8 @@ export interface OptionsMisesAJour {
   chercheur: Chercheur
   /** Enregistre et sauvegarde tout avant l'installation. Une erreur l'annule. */
   preparer: () => Promise<void>
+  /** Vrai si le fichier a toujours l'empreinte publiée avec la version. */
+  intact: (installateur: string, sha512: string) => Promise<boolean>
   /** Lance l'installateur avec les droits d'administrateur. `false` : Windows a reçu « Non ». */
   lancer: (installateur: string) => Promise<boolean>
   /** L'installateur est lancé : fermer le logiciel. */
@@ -18,9 +22,16 @@ export interface OptionsMisesAJour {
   signaler: (etat: EtatMiseAJour) => void
 }
 
-export function suivreMisesAJour({ chercheur, preparer, lancer, quitter, signaler }: OptionsMisesAJour) {
+class InstallateurChange extends ErreurMetier {
+  constructor() {
+    super("Le fichier de la mise à jour a changé depuis son téléchargement. Il n'est pas installé. Cherchez à nouveau une mise à jour dans les réglages.")
+  }
+}
+
+export function suivreMisesAJour({ chercheur, preparer, intact, lancer, quitter, signaler }: OptionsMisesAJour) {
   let etat: EtatMiseAJour = { phase: 'ajour', version: null }
   let installateur = ''
+  let sha512 = ''
   const passer = (phase: EtatMiseAJour['phase'], version = etat.version) => {
     etat = { phase, version }
     signaler({ ...etat })
@@ -30,8 +41,9 @@ export function suivreMisesAJour({ chercheur, preparer, lancer, quitter, signale
 
   chercheur.on('update-available', (info: { version: string }) => { if (!acquis()) passer('telechargement', info.version) })
   chercheur.on('update-not-available', () => { if (!acquis()) passer('ajour', null) })
-  chercheur.on('update-downloaded', (info: { version: string; downloadedFile: string }) => {
+  chercheur.on('update-downloaded', (info: { version: string; downloadedFile: string; files?: { url: string; sha512: string }[] }) => {
     installateur = info.downloadedFile
+    sha512 = info.files?.find((f) => /\.exe$/i.test(f.url))?.sha512 ?? ''
     if (etat.phase !== 'installation') passer('prete', info.version)
   })
   // Sans Internet, rien à montrer : la recherche suivante réessaiera.
@@ -55,12 +67,19 @@ export function suivreMisesAJour({ chercheur, preparer, lancer, quitter, signale
       passer('installation')
       try {
         await preparer()
+        // Le fichier a pu attendre des jours sur le disque : il est contrôlé de nouveau, juste avant de recevoir les droits d'administrateur.
+        if (!(await intact(installateur, sha512))) {
+          // Effacé, il sera téléchargé à nouveau par la recherche suivante.
+          rmSync(installateur, { force: true })
+          throw new InstallateurChange()
+        }
         if (!(await lancer(installateur))) {
           passer('prete')
           return false
         }
       } catch (e) {
-        passer('prete')
+        if (e instanceof InstallateurChange) passer('echec', null)
+        else passer('prete')
         throw e
       }
       quitter()

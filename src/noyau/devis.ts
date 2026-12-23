@@ -12,7 +12,7 @@ import { ErreurMetier, noter, type Contexte } from './base'
 import { lireClient } from './clients'
 import type { ContenuDevis, SectionImprimee } from './contenu'
 import { dossierEcriture, dossierFactures } from './dossiers'
-import { archiver, nomPropre, noterAttente, ranger, SANS_DOSSIER, type EchecCopie, type EmplacementCopie } from './fichiers'
+import { archiver, nomPropre, noterAttente, pdfGarde, ranger, SANS_DOSSIER, type EchecCopie, type EmplacementCopie } from './fichiers'
 import { genererPdfDevis } from './pdfDevis'
 import { creerPiece } from './pieces'
 import { enregistrerProjet, lireProjet, lireProjetDetail } from './projets'
@@ -262,8 +262,8 @@ export async function pdfDeDevis(ctx: Contexte, id: number): Promise<Uint8Array>
 
 export function cheminPdfDevis(ctx: Contexte, id: number): string {
   const d = lireBase(ctx, id)
-  const chemin = d.pdfFichier && join(ctx.dossier, d.pdfFichier)
-  if (!chemin || !existsSync(chemin)) throw new ErreurMetier(`Le PDF de ${nomDevis(d)} est introuvable.`)
+  const chemin = pdfGarde(ctx.dossier, d.pdfFichier)
+  if (!chemin) throw new ErreurMetier(`Le PDF de ${nomDevis(d)} est introuvable ou abîmé.`)
   return chemin
 }
 

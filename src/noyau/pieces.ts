@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { existsSync, readFileSync, rmSync } from 'node:fs'
+import { readFileSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { arrondir } from '../commun/argent'
 import { ajouterJours, estDate, formaterDate } from '../commun/dates'
@@ -13,7 +13,7 @@ import { ErreurMetier, noter, type Contexte } from './base'
 import { lireClient } from './clients'
 import type { ContenuPiece, Decompte } from './contenu'
 import { devisAFacturer, lignesDuDevis } from './devis'
-import { archiver, copierDansDossiers, nomFichierArchive, noterAttente, type EchecCopie, type LieuCopie } from './fichiers'
+import { archiver, copierDansDossiers, nomFichierArchive, noterAttente, pdfGarde, type EchecCopie, type LieuCopie } from './fichiers'
 import { genererPdf } from './pdf'
 import { lireEtapes, lireProjet } from './projets'
 import { lireReglages } from './reglages'
@@ -360,7 +360,8 @@ function heuresPerimees(ctx: Contexte, p: LignePiece): boolean {
 
 /** Le numéro suit la plus grande facture existante : un brouillon supprimé libère donc le sien. */
 export function prochainNumero(ctx: Contexte): number {
-  const numeros = ctx.base.toutes<{ numero: string }>('SELECT DISTINCT numero FROM pieces').map((p) => Math.floor(Number(p.numero)) || 0)
+  const numeros = ctx.base.toutes<{ numero: string }>('SELECT DISTINCT numero FROM pieces').map((p) => Math.floor(Number(p.numero)))
+    .filter(Number.isSafeInteger)
   return Math.max(lireReglages(ctx).facturation.premierNumero, ...numeros.map((n) => n + 1))
 }
 
@@ -530,7 +531,7 @@ export function enregistrerBrouillon(ctx: Contexte, id: number, saisi: Brouillon
 }
 
 function verifierNumero(ctx: Contexte, p: LignePiece, numero: string): void {
-  if (!/^\d+(\.\d+)?$/.test(numero)) throw new ErreurMetier('Le numéro doit être un nombre, par exemple 77 ou 39.1.')
+  if (!/^\d{1,9}(\.\d{1,9})?$/.test(numero)) throw new ErreurMetier('Le numéro doit être un nombre, par exemple 77 ou 39.1.')
   if (p.corrigeId !== null) throw new ErreurMetier('Une correction garde le numéro de la pièce d’origine.')
   const autres = ctx.base.toutes<PieceBase>("SELECT * FROM pieces WHERE numero = ? AND id <> ?", numero, p.id)
   const etrangere = autres.find((a) => p.projetId === null || a.projetId !== p.projetId)
@@ -674,8 +675,8 @@ export async function pdfDePiece(ctx: Contexte, id: number): Promise<Uint8Array>
 
 export function cheminPdf(ctx: Contexte, id: number): string {
   const p = lirePiece(ctx, id)
-  const chemin = p.pdfFichier && join(ctx.dossier, p.pdfFichier)
-  if (!chemin || !existsSync(chemin)) throw new ErreurMetier(`Le PDF de ${nomPiece(p)} est introuvable.`)
+  const chemin = pdfGarde(ctx.dossier, p.pdfFichier)
+  if (!chemin) throw new ErreurMetier(`Le PDF de ${nomPiece(p)} est introuvable ou abîmé.`)
   return chemin
 }
 

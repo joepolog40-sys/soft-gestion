@@ -24,7 +24,7 @@ import { reprendre } from './reprise'
 import {
   prevoirRetrait, prevoirRetraitDevis, remettreDevisEnBrouillon, remettreEnBrouillon, supprimerBrouillon, supprimerDevis, supprimerDevisEmis, supprimerEmise,
 } from './retrait'
-import { listerSauvegardes } from './sauvegarde'
+import { apercuSauvegarde, listerSauvegardes } from './sauvegarde'
 
 /** Tout ce que les écrans peuvent demander. `lecture` ne change rien aux données, `ecriture` oui. */
 export function creerApi(ctx: Contexte) {
@@ -56,6 +56,7 @@ export function creerApi(ctx: Contexte) {
       reglages: () => lireReglages(ctx),
       prochainNumero: () => prochainNumero(ctx),
       sauvegardes: () => listerSauvegardes(ctx),
+      apercuSauvegarde: (chemin: string) => apercuSauvegarde(ctx, chemin),
     },
     ecriture: {
       enregistrerClient: (c: ClientSaisi) => enregistrerClient(ctx, c),

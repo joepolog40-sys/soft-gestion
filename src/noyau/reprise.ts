@@ -206,6 +206,8 @@ export function reprendre(ctx: Contexte, texte: string): BilanReprise {
 
       ajouter('pieces', f.pieces, (p) => {
         verifier(estDate(p.date), p.cle, "la date d'une facture n'est pas valable")
+        // Le numéro sert de nom de dossier et fixe le suivant. Les anciennes factures ont aussi la forme « 2025-01 ».
+        verifier(/^\d{1,9}([.-]\d{1,9})?$/.test(p.numero) && entier(p.rang) && p.rang > 0, p.cle, "le numéro d'une facture n'est pas valable")
         verifier(p.lignes.every((l) => entier(l.quantite) && entier(l.prix)), p.cle, 'une ligne de facture est illisible')
         const { total } = calculerTotaux({
           lignes: p.lignes.map((l) => ({ ...l, origine: l.acompte ? 'acompte' : 'libre' })), rabaisType: 'aucun', rabaisValeur: 0, arrondi: p.arrondi,

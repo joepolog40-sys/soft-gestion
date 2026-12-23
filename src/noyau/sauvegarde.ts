@@ -4,15 +4,16 @@ import {
 } from 'node:fs'
 import { basename, dirname, join, relative, resolve, sep } from 'node:path'
 import { dateLocale } from '../commun/dates'
-import type { EtatSauvegarde, Sauvegarde } from '../commun/types'
+import { formaterIban } from '../commun/iban'
+import type { EtatSauvegarde, ReglageRepris, Sauvegarde } from '../commun/types'
 import { Base, ErreurMetier, type Contexte } from './base'
+import { DOSSIERS_PDF, pdfGarde } from './fichiers'
 import { NOM_BASE } from './index'
 import { MIGRATIONS } from './migrations'
 import { lireReglages, reglerSauvegarde } from './reglages'
 
 const MOTIF = /^gestion_(\d{4}-\d{2}-\d{2})(?:_(\d{2})(\d{2})(\d{2}))?\.sqlite$/
 const JOURS_GARDES = 30
-const PDF = ['factures', 'devis']
 
 /** Sous-dossier créé dans le dossier choisi. L'essai a le sien : il ne se mélange pas aux vraies sauvegardes. */
 const SOUS_DOSSIER = 'Sauvegarde Soft Gestion'
@@ -75,13 +76,13 @@ function nomLibre(chemin: (essai: number) => string): string {
 }
 
 /**
- * Copie les PDF qui manquent. Un PDF différent sous le même nom est mis de côté, jamais perdu.
+ * Copie les PDF qui manquent, et rien d'autre. Un PDF différent sous le même nom est mis de côté, jamais perdu.
  * `complet` compare le contenu, sinon la taille suffit : un PDF émis ne change jamais.
  */
 function copierPdf(source: string, cible: string, complet = false): void {
   if (!existsSync(source)) return
   for (const e of readdirSync(source, { recursive: true, withFileTypes: true })) {
-    if (!e.isFile() || e.name.endsWith('.tmp')) continue
+    if (!e.isFile() || !/\.pdf$/i.test(e.name)) continue
     const de = join(e.parentPath, e.name)
     const vers = join(cible, relative(source, de))
     if (existsSync(vers)) {
@@ -126,7 +127,7 @@ function sauvegarderDansDossier(ctx: Contexte, nom: string): string | null {
     if (!existsSync(suivi.dossier)) throw new Error(`le dossier ${suivi.dossier} est introuvable`)
     const cible = join(suivi.dossier, ctx.essai ? SOUS_DOSSIER_ESSAI : SOUS_DOSSIER)
     // Les PDF d'abord : une base sauvegardée a toujours les siens.
-    for (const pdf of PDF) copierPdf(join(ctx.dossier, pdf), join(cible, pdf))
+    for (const pdf of DOSSIERS_PDF) copierPdf(join(ctx.dossier, pdf), join(cible, pdf))
     const chemin = join(cible, nom)
     // La sauvegarde du jour d'un autre ordinateur, ou d'avant une restauration, n'est jamais remplacée.
     if (existsSync(chemin) && empreinteDe(chemin) !== suivi.empreinte) {
@@ -205,15 +206,52 @@ export function listerSauvegardes(ctx: Contexte): Sauvegarde[] {
   return [...lister(dossierLocal(ctx), 'ordinateur'), ...dossiers.flatMap((d) => lister(join(sauvegarde, d), 'dossier'))]
 }
 
+/** Une base du logiciel n'a que des tables et des index. Un déclencheur ou une vue changerait les données à l'insu de l'utilisateur. */
+function refuserAutomatismes(base: Base): void {
+  if (base.une("SELECT 1 FROM sqlite_master WHERE type NOT IN ('table', 'index')"))
+    throw new ErreurMetier("Cette sauvegarde contient des éléments que le logiciel n'a pas créés. Elle n'est pas rechargée.")
+}
+
+/** Refuse un chemin qui ne peut pas être une sauvegarde. */
+function controlerChemin(ctx: Contexte, chemin: string): { origine: string; locale: boolean } {
+  const origine = dirname(resolve(chemin))
+  const locale = origine === resolve(dossierLocal(ctx))
+  if (!locale && origine === resolve(ctx.dossier)) throw new ErreurMetier("Ce fichier n'est pas une sauvegarde.")
+  if (!existsSync(chemin)) throw new ErreurMetier('Cette sauvegarde est introuvable.')
+  return { origine, locale }
+}
+
+/** Compte bancaire et dossiers qu'une sauvegarde remettrait en place, à relire avant de la recharger. Rien n'est changé. */
+export function apercuSauvegarde(ctx: Contexte, chemin: string): ReglageRepris[] {
+  const { origine } = controlerChemin(ctx, chemin)
+  const copie = join(ctx.dossier, `${NOM_BASE}.apercu`)
+  const reglages: ReglageRepris[] = []
+  try {
+    copyFileSync(chemin, copie)
+    verifier(copie, (base) => {
+      refuserAutomatismes(base)
+      const [ici, la] = [lireReglages(ctx), lireReglages({ ...ctx, base })]
+      const sauvegarde = ici.dossiers.sauvegarde || dossierDorigine(base, origine) || la.dossiers.sauvegarde
+      const ajouter = (nom: string, valeur: string, actuel: string) => { if (valeur || actuel) reglages.push({ nom, valeur, actuel }) }
+      ajouter('IBAN', formaterIban(la.banque.iban), formaterIban(ici.banque.iban))
+      ajouter('Titulaire du compte', la.banque.nom, ici.banque.nom)
+      ajouter('Clients et projets', la.dossiers.racine, ici.dossiers.racine)
+      ajouter('Comptabilité', la.dossiers.comptabilite, ici.dossiers.comptabilite)
+      ajouter('Excel de secours', la.dossiers.excel, ici.dossiers.excel)
+      ajouter('Sauvegarde', sauvegarde, ici.dossiers.sauvegarde)
+    })
+  } finally {
+    for (const suffixe of ['', '-wal', '-shm']) rmSync(copie + suffixe, { force: true })
+  }
+  return reglages
+}
+
 /**
  * Remplace les données par une sauvegarde, avec ses PDF s'ils sont à côté. Le logiciel doit redémarrer ensuite :
  * la base est fermée. Rend le nombre de PDF introuvables.
  */
 export function restaurer(ctx: Contexte, chemin: string): number {
-  const origine = dirname(resolve(chemin))
-  const locale = origine === resolve(dossierLocal(ctx))
-  if (!locale && origine === resolve(ctx.dossier)) throw new ErreurMetier("Ce fichier n'est pas une sauvegarde.")
-  if (!existsSync(chemin)) throw new ErreurMetier('Cette sauvegarde est introuvable.')
+  const { origine, locale } = controlerChemin(ctx, chemin)
   const cible = join(ctx.dossier, NOM_BASE)
   const provisoire = `${cible}.restauration`
   let manquants = 0
@@ -221,13 +259,14 @@ export function restaurer(ctx: Contexte, chemin: string): number {
     // La source n'est que lue. La copie de sécurité trie les anciennes : la nôtre est prise avant.
     copyFileSync(chemin, provisoire)
     verifier(provisoire, (base) => {
+      refuserAutomatismes(base)
       // Une ancienne structure est mise à jour ici, sur la copie : en cas de problème, les données actuelles restent.
       base.migrer()
       // Revenir en arrière n'arrête pas la sauvegarde : le dossier choisi sur cet ordinateur reste.
       const ici = lireReglages(ctx).dossiers.sauvegarde || dossierDorigine(base, origine)
       if (ici) reglerSauvegarde(base, ici, Boolean(ctx.essai))
     })
-    if (!locale) for (const pdf of PDF) copierPdf(join(origine, pdf), join(ctx.dossier, pdf), true)
+    if (!locale) for (const pdf of DOSSIERS_PDF) copierPdf(join(origine, pdf), join(ctx.dossier, pdf), true)
     verifier(provisoire, (base) => { manquants = pdfManquants(base, ctx.dossier) })
     sauvegarderAvant(ctx)
   } catch (e) {
@@ -252,5 +291,5 @@ function dossierDorigine(base: Base, origine: string): string {
 
 function pdfManquants(base: Base, dossier: string): number {
   return ['pieces', 'devis'].flatMap((table) => base.toutes<{ pdfFichier: string }>(`SELECT pdf_fichier FROM ${table} WHERE pdf_fichier <> ''`))
-    .filter((p) => !existsSync(join(dossier, ...p.pdfFichier.split(/[\\/]/)))).length
+    .filter((p) => !pdfGarde(dossier, p.pdfFichier)).length
 }

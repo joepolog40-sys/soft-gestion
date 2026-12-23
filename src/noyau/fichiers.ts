@@ -1,5 +1,7 @@
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmdirSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
+import {
+  closeSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmdirSync, statSync, unlinkSync, writeFileSync,
+} from 'node:fs'
 import { join } from 'node:path'
 import { typeCourt } from '../commun/pieces'
 import type { Client, PieceBase, Projet } from '../commun/types'
@@ -11,6 +13,8 @@ import { lireReglages } from './reglages'
 export { nomPropre }
 
 const suffixeVersion = (p: PieceBase) => (p.version > 1 ? `_v${p.version}` : '')
+/** « F77 » : le dossier d'une facture dans celui du projet. */
+const dossierNumero = (p: PieceBase) => nomPropre(`F${p.numero}`)
 const joindre = (...morceaux: string[]) => morceaux.map((m) => nomPropre(m)).filter(Boolean).join('_')
 
 /** « F75_CODE_DA1_12345_Client final.pdf », la forme déjà utilisée dans la comptabilité. */
@@ -33,6 +37,32 @@ export function ecrireSansEcraser(dossier: string, nom: string, contenu: Uint8Ar
     } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'EEXIST') throw e
     }
+  }
+}
+
+/** Dossiers des données où sont gardés les originaux. */
+export const DOSSIERS_PDF = ['factures', 'devis']
+
+/**
+ * Chemin complet d'un original, ou `null` s'il manque. Le chemin vient de la base, donc parfois d'une sauvegarde rechargée :
+ * seul un vrai PDF rangé dans les données est rendu, car Windows ouvre ensuite ce fichier.
+ */
+export function pdfGarde(donnees: string, relatif: string | null): string | null {
+  if (!relatif || !/\.pdf$/i.test(relatif) || relatif.includes(':')) return null
+  const chemin = join(donnees, ...relatif.split(/[\\/]/))
+  if (!DOSSIERS_PDF.some((d) => dansDossier(join(donnees, d), chemin))) return null
+  try {
+    if (!lstatSync(chemin).isFile()) return null
+    const debut = Buffer.alloc(4)
+    const fichier = openSync(chemin, 'r')
+    try {
+      readSync(fichier, debut, 0, 4, 0)
+    } finally {
+      closeSync(fichier)
+    }
+    return debut.toString('latin1') === '%PDF' ? chemin : null
+  } catch {
+    return null
   }
 }
 
@@ -73,6 +103,7 @@ export function noterAttente(ctx: Contexte, sorte: CopieEnAttente['sorte'], id: 
 export function ranger(racine: string, sous: string, nom: string, contenu: Uint8Array): void {
   if (!existsSync(racine)) throw new Error('dossier introuvable')
   const dossier = join(racine, sous)
+  if (!dansDossier(racine, join(dossier, nom))) throw new Error('emplacement hors du dossier prévu')
   const base = nom.replace(/\.pdf$/, '')
   for (let n = 1; ; n++) {
     const chemin = join(dossier, n === 1 ? nom : `${base} (${n}).pdf`)
@@ -98,7 +129,7 @@ export function copierDansDossiers(
   const comptabilite = dossierComptabilite(ctx)
   const avec = dossierFactures(ctx, client, projet)
   const copies: [lieu: LieuCopie, quoi: string, racine: string, sous: string, nom: string][] = []
-  if (avec) copies.push(['projet', avec.quoi, avec.racine, `F${p.numero}`, `${typeCourt(p)}_F${p.numero}${suffixeVersion(p)}.pdf`])
+  if (avec) copies.push(['projet', avec.quoi, avec.racine, dossierNumero(p), `${typeCourt(p)}_${dossierNumero(p)}${suffixeVersion(p)}.pdf`])
   else if (projet && lieux.includes('projet')) echecs.push({ lieu: 'projet', message: lireReglages(ctx).dossiers.racine ? SANS_DOSSIER : '', sansDossier: true })
   if (comptabilite) copies.push(['comptabilite', 'la comptabilité', comptabilite, date.slice(0, 4), nomFichierArchive(p, client, projet)])
   else if (lieux.includes('comptabilite')) echecs.push({ lieu: 'comptabilite', message: '', sansDossier: true })
@@ -148,7 +179,7 @@ export function dossiersPiece(ctx: Contexte, p: PieceBase, date: string, client:
   const avec = dossierFactures(ctx, client, projet)
   const comptabilite = dossierComptabilite(ctx)
   return [
-    ...(avec ? [{ racine: avec.racine, sous: `F${p.numero}` }] : []),
+    ...(avec ? [{ racine: avec.racine, sous: dossierNumero(p) }] : []),
     ...(comptabilite ? [{ racine: comptabilite, sous: date.slice(0, 4) }] : []),
   ]
 }
@@ -172,14 +203,15 @@ export function retirerCopies(ctx: Contexte): string[] {
   for (const c of liste) {
     // Émis de nouveau à l'identique : ces copies sont les siennes.
     if (ctx.base.une("SELECT 1 FROM pieces WHERE pdf_sha256 = ? UNION ALL SELECT 1 FROM devis WHERE pdf_sha256 = ?", c.sha256, c.sha256)) continue
-    const original = join(ctx.dossier, c.original)
-    const taille = statSync(original, { throwIfNoEntry: false })?.size
-    if (taille === undefined || empreinte(original) !== c.sha256) {
+    const original = pdfGarde(ctx.dossier, c.original)
+    if (!original || empreinte(original) !== c.sha256) {
       messages.push(`L'original de ${c.nom} manque dans les données du logiciel : ses copies restent dans les dossiers.`)
       continue
     }
+    const taille = statSync(original).size
     const dossiers = c.dossiers.filter(({ racine, sous }) => {
       const dossier = join(racine, sous)
+      if (!dansDossier(racine, dossier)) return false
       if (!enService(ctx, racine)) {
         if (existsSync(dossier)) messages.push(`Le PDF de ${c.nom} reste dans ${dossier}, un dossier que le logiciel n'utilise plus.`)
         return false

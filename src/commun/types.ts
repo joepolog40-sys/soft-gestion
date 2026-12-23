@@ -382,6 +382,13 @@ export interface Sauvegarde {
   essai: boolean
 }
 
+/** Réglage sensible d'une sauvegarde, à côté de celui d'aujourd'hui. Vide : aucun. */
+export interface ReglageRepris {
+  nom: string
+  valeur: string
+  actuel: string
+}
+
 /** Où en est la sauvegarde dans le dossier choisi. */
 export interface EtatSauvegarde {
   /** Vide : aucun dossier choisi. */
