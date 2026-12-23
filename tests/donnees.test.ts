@@ -1,4 +1,4 @@
-import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, onTestFinished, test } from 'vitest'
 import { Base, type Contexte } from '../src/noyau/base'
@@ -175,7 +175,10 @@ describe('dossier de sauvegarde choisi', () => {
     client(ctx, { nom: 'Vrai' })
     sauvegarderJour(ctx)
     const essai = join(dossierTemporaire(), 'test')
-    const e = ouvrirEssai(essai, ctx.dossier, () => AUJOURDHUI)
+    // Un essai partait d'une copie des vraies données.
+    mkdirSync(join(essai, 'Données'), { recursive: true })
+    copyFileSync(listerSauvegardes(ctx)[0]!.chemin, join(essai, 'Données', 'gestion.sqlite'))
+    const e = ouvrirEssai(essai, () => AUJOURDHUI)
     onTestFinished(() => { if (e.base.db.isOpen) e.base.fermer() })
     // Le dossier du vrai travail ne sert pas pendant l'essai, tant qu'il n'y est pas choisi.
     expect(lireReglages(e).dossiers.sauvegarde).toBe('')

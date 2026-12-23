@@ -61,7 +61,7 @@ function Formulaire({ depart }: { depart: TypeReglages }) {
       <Entete titre="Réglages">
         <Bouton principal disabled={!change || enCours || Object.values(invalides).some(Boolean)} onClick={() => void enregistrer()}>{change ? 'Enregistrer' : 'Enregistré'}</Bouton>
       </Entete>
-      <Mode essai={essai ?? null} />
+      {essai && <FinEssai essai={essai} />}
       <Sauvegardes essai={Boolean(essai)} />
       <section className="carte"><h2>Entreprise</h2>
         <div className="grille">
@@ -128,23 +128,19 @@ function Formulaire({ depart }: { depart: TypeReglages }) {
   )
 }
 
-function Mode({ essai }: { essai: string | null }) {
+/** Reste d'un essai commencé avec une ancienne version : on peut seulement le terminer. */
+function FinEssai({ essai }: { essai: string }) {
   const [demande, setDemande] = useState(false)
   const { lancer } = useAction()
   return (
-    <section className="carte"><h2>{essai ? 'Mode essai' : 'Essai'}</h2>
-      <p>{essai
-        ? 'Vous travaillez sur une copie. Tout ce que vous créez va dans le dossier « test » du Bureau, rien dans les vrais dossiers.'
-        : 'Pour essayer sans risque, le logiciel peut travailler sur une copie, dans le dossier « test » du Bureau.'}</p>
+    <section className="carte"><h2>Mode essai</h2>
+      <p>Vous travaillez encore sur l'essai commencé avec une ancienne version. Tout ce que vous créez va dans le dossier « test » du Bureau, rien dans les vrais dossiers. Une fois l'essai terminé, ce mode disparaît.</p>
       <div className="boutons gauche">
-        {essai && <Bouton onClick={() => void lancer(() => bureau.ouvrirDossier(essai))}>Ouvrir le dossier « test »</Bouton>}
-        <Bouton onClick={() => setDemande(true)}>{essai ? "Terminer l'essai…" : 'Passer en mode essai…'}</Bouton>
+        <Bouton onClick={() => void lancer(() => bureau.ouvrirDossier(essai))}>Ouvrir le dossier « test »</Bouton>
+        <Bouton onClick={() => setDemande(true)}>Terminer l'essai…</Bouton>
       </div>
-      {demande && <Confirmer titre={essai ? "Terminer l'essai ?" : 'Passer en mode essai ?'} bouton={essai ? "Terminer l'essai" : 'Passer en mode essai'}
-        onNon={() => setDemande(false)} onOui={() => bureau.changerMode(!essai)}
-        texte={<p>{essai
-          ? 'Le logiciel redémarre sur les vraies données, sans rien de ce qui a été créé pendant l’essai. Vous pourrez ensuite supprimer le dossier « test » du Bureau.'
-          : 'Le logiciel redémarre. Il reprend l’essai du dossier « test » s’il existe encore, sinon une nouvelle copie des vraies données.'}</p>} />}
+      {demande && <Confirmer titre="Terminer l'essai ?" bouton="Terminer l'essai" onNon={() => setDemande(false)} onOui={() => bureau.terminerEssai()}
+        texte={<p>Le logiciel redémarre sur les vraies données. Ce que vous avez noté pendant l'essai n'y sera pas : cela reste dans le dossier « test » du Bureau. C'est définitif, on ne peut pas revenir à l'essai.</p>} />}
     </section>
   )
 }

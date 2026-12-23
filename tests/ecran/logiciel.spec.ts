@@ -9,12 +9,15 @@ interface Logiciel { dossier: string; page: Page; appli: ElectronApplication; re
 
 const PHOTOS = process.env.PHOTOS
 
-const test = base.extend<{ l: Logiciel; neuf: boolean }>({
-  /** `true` : jamais ouvert, donc en mode essai. */
-  neuf: [false, { option: true }],
-  l: async ({ neuf }, utiliser) => {
+const test = base.extend<{ l: Logiciel; enEssai: boolean }>({
+  /** `true` : une ancienne version a laissé un essai en cours. */
+  enEssai: [false, { option: true }],
+  l: async ({ enEssai }, utiliser) => {
     const dossier = mkdtempSync(join(tmpdir(), 'soft-gestion-'))
-    if (!neuf) writeFileSync(join(dossier, 'mode.json'), '{"essai":false}')
+    if (enEssai) {
+      mkdirSync(join(dossier, 'Bureau', 'test', 'Données'), { recursive: true })
+      writeFileSync(join(dossier, 'Bureau', 'test', 'Données', 'gestion.sqlite'), '')
+    }
     const erreurs: string[] = []
     const lancer = async () => {
       // Sur GitHub, le programme testé est celui qui vient d'être installé dans Program Files.
@@ -492,13 +495,22 @@ test('du devis à la facture finale sans rien retaper', async ({ l }) => {
   await expect(page.getByLabel('Titre', { exact: true }).first()).toHaveValue('Façades en chêne massif')
 })
 
-test.describe('mode essai', () => {
-  test.use({ neuf: true })
+test('un logiciel neuf travaille sur les vraies données, sans mode essai', async ({ l }) => {
+  const { page } = l
+  await menu(page, 'Réglages')
+  await expect(page.getByRole('textbox', { name: 'Dossier des clients et projets' })).toBeEnabled()
+  await expect(page.getByText(/essai/i)).toHaveCount(0)
+  expect(existsSync(join(l.dossier, 'donnees', 'gestion.sqlite'))).toBe(true)
+  expect(existsSync(join(l.dossier, 'Bureau'))).toBe(false)
+})
 
-  test('un logiciel neuf range tout dans « test » sur le Bureau, puis repart de zéro', async ({ l }) => {
+test.describe('essai commencé avec une ancienne version', () => {
+  test.use({ enEssai: true })
+
+  test('il continue dans « test » sur le Bureau, puis se termine pour de bon', async ({ l }) => {
     let { page } = l
     const essai = join(l.dossier, 'Bureau', 'test')
-    await expect(page.getByText('Mode essai')).toBeVisible()
+    await expect(page.getByRole('navigation').getByText('Mode essai')).toBeVisible()
     await regler(page)
     await expect(page.getByRole('textbox', { name: 'Dossier des clients et projets' })).toBeDisabled()
     await photo(page, 'essai-reglages')

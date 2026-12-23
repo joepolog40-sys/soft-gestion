@@ -102,7 +102,7 @@ export function App() {
     <ContexteNavigation.Provider value={navigation}>
       <nav className="menu" aria-label="Menu principal">
         <div className="marque">Soft Gestion</div>
-        {essai && <p className="essai"><b>Mode essai</b>Tout ce que vous créez va dans le dossier « test » du Bureau.</p>}
+        {essai && <p className="essai"><b>Mode essai</b>Tout ce que vous créez va dans le dossier « test » du Bureau. Pour le vrai travail : Réglages, « Terminer l'essai ».</p>}
         {MENU.map(bouton)}
         <div className="espace" />
         {(maj?.phase === 'prete' || maj?.phase === 'installation') && (

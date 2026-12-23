@@ -10,7 +10,7 @@ import { cheminPdfDevis, lireDevisDetail } from '../noyau/devis'
 import { ecrireExcelSecours } from '../noyau/excel'
 import { refaireCopies } from '../noyau/copies'
 import { relierDossiers } from '../noyau/dossiers'
-import { choisirMode, enEssai, ouvrirEssai } from '../noyau/essai'
+import { essaiEnCours, ouvrirEssai, quitterEssai } from '../noyau/essai'
 import { exporterBilan } from '../noyau/exportBilan'
 import { ouvrir } from '../noyau/index'
 import { cheminPdf, lirePieceDetail } from '../noyau/pieces'
@@ -259,10 +259,10 @@ function creerApiBureau(): Api['bureau'] {
     },
     etatSecours: () => ({ ...secours }),
     essai: () => ctx.essai ?? null,
-    changerMode: async (essai) => {
+    terminerEssai: async () => {
       clearTimeout(minuterie)
       await ecrireExcel()
-      choisirMode(app.getPath('userData'), essai)
+      quitterEssai(app.getPath('userData'))
       // La sauvegarde et la fermeture de la base se font à la sortie du logiciel.
       if (!dossierTest) app.relaunch()
       app.quit()
@@ -331,7 +331,8 @@ function demarrer(): void {
   try {
     const logiciel = app.getPath('userData')
     const vraies = join(logiciel, 'donnees')
-    ctx = enEssai(logiciel) ? ouvrirEssai(join(dossierBureau(), 'test'), vraies) : ouvrir(vraies)
+    const essai = join(dossierBureau(), 'test')
+    ctx = essaiEnCours(logiciel, essai) ? ouvrirEssai(essai) : ouvrir(vraies)
   } catch (e) {
     dialog.showErrorBox('Soft Gestion ne peut pas ouvrir ses données', `${(e as Error).message}\n\nRien n'a été modifié.`)
     app.exit(1)
