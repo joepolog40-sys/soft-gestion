@@ -43,7 +43,12 @@ test('garde 30 jours et la première de chaque mois', () => {
   ctx.aujourdhui = () => jour
   for (const mois of ['09', '10', '11']) for (let j = 1; j <= 28; j++) {
     jour = `2026-${mois}-${String(j).padStart(2, '0')}`
-    sauvegarderJour(ctx)
+    // Le tri ne lit que les noms : une vraie sauvegarde par semaine suffit, 84 prendraient trop de temps sous Windows.
+    if (j % 7 === 0) sauvegarderJour(ctx)
+    else {
+      mkdirSync(join(ctx.dossier, 'sauvegardes'), { recursive: true })
+      writeFileSync(join(ctx.dossier, 'sauvegardes', `gestion_${jour}.sqlite`), '')
+    }
   }
   const noms = readdirSync(join(ctx.dossier, 'sauvegardes')).sort()
   expect(noms).toHaveLength(32)
