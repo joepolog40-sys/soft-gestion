@@ -36,32 +36,30 @@ function ouvertesAu(ctx: Contexte, fin: string): FactureOuverte[] {
 }
 
 /**
- * Travail fait à cette date et pas encore facturé, proposé à partir des heures.
- * À l'heure : les heures qu'aucune pièce émise ne compte, moins les acomptes en montant pas encore déduits.
- * Au forfait sans facture finale : les heures au tarif, sans dépasser le prix convenu, moins les acomptes.
+ * Travail fait à cette date et pas encore facturé, proposé à partir des heures, comme le reste à facturer du projet.
+ * À l'heure : les heures qu'aucune facture finale émise ne compte. Au forfait sans facture finale : les heures au tarif,
+ * sans dépasser le prix convenu. Toutes les demandes d'acompte pas encore déduites sont retirées à leur montant.
  */
 function travauxAu(ctx: Contexte, projet: ProjetResume, fin: string): number {
   const finale = ctx.base.une(
     "SELECT 1 FROM pieces WHERE projet_id = ? AND type = 'FF' AND statut = 'emise' AND date <= ?", projet.id, fin) !== undefined
   if (projet.mode === 'forfait' && finale) return 0
-  const comptees = projet.mode === 'forfait' ? '' : `AND NOT EXISTS (SELECT 1 FROM piece_heures ph JOIN pieces f ON f.id = ph.piece_id
-    WHERE ph.heure_id = h.id AND ph.facturee = 1 AND f.statut = 'emise' AND f.date <= ?)`
   const h = ctx.base.une<{ heures: number; deplacement: number }>(`
     SELECT coalesce(sum(h.heures_c), 0) AS heures, coalesce(sum(h.deplacement), 0) AS deplacement
-    FROM heures h WHERE h.projet_id = ? AND h.date <= ? ${comptees}`, projet.id, fin, ...(comptees ? [fin] : []))!
+    FROM heures h WHERE h.projet_id = ? AND h.date <= ? AND NOT EXISTS (SELECT 1 FROM piece_heures ph JOIN pieces f ON f.id = ph.piece_id
+      WHERE ph.heure_id = h.id AND ph.facturee = 1 AND f.type = 'FF' AND f.statut = 'emise' AND f.date <= ?)`, projet.id, fin, fin)!
   let valeur = totalLigne(h.heures, projet.tarifHoraire) + totalLigne(h.deplacement, projet.tarifDeplacement)
   if (projet.mode === 'forfait' && projet.convenuCents !== null) valeur = Math.min(valeur, projet.convenuCents)
-  // Au forfait, tous les acomptes couvrent ces heures. À l'heure, ceux qui comptent des heures les ont déjà retirées.
-  return Math.max(0, valeur - acomptesOuverts(ctx, fin, projet.id, projet.mode === 'heures'))
+  return Math.max(0, valeur - acomptesOuverts(ctx, fin, projet.id))
 }
 
 /** Demandes d'acompte émises, moins leurs avoirs, qu'aucune facture finale émise à cette date ne déduit. */
-function acomptesOuverts(ctx: Contexte, fin: string, projetId?: number, enMontantSeulement = false): number {
+function acomptesOuverts(ctx: Contexte, fin: string, projetId?: number): number {
   return ctx.base.une<{ n: number }>(`
     SELECT coalesce(sum(f.total_cents - (SELECT coalesce(sum(a.total_cents), 0) FROM pieces a
       WHERE a.corrige_id = f.id AND a.type = 'AV' AND a.statut = 'emise' AND a.date <= ?)), 0) AS n
     FROM pieces f WHERE f.type = 'DA' AND f.statut = 'emise' AND f.date <= ?
-      ${projetId === undefined ? '' : 'AND f.projet_id = ?'} ${enMontantSeulement ? 'AND f.base_heures = 0' : ''}
+      ${projetId === undefined ? '' : 'AND f.projet_id = ?'}
       AND NOT EXISTS (SELECT 1 FROM lignes l JOIN pieces ff ON ff.id = l.piece_id
         WHERE l.acompte_id = f.id AND ff.statut = 'emise' AND ff.date <= ?)`,
   fin, fin, ...(projetId === undefined ? [] : [projetId]), fin)!.n

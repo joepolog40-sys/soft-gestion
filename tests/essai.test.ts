@@ -28,6 +28,7 @@ test('le logiciel démarre en essai, et le choix est retenu', () => {
   expect(enEssai(d)).toBe(false)
   choisirMode(d, true)
   expect(enEssai(d)).toBe(true)
+  expect(readdirSync(d)).toEqual(['mode.json'])
   writeFileSync(join(d, 'mode.json'), 'abîmé')
   expect(enEssai(d)).toBe(true)
 })

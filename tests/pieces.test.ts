@@ -110,6 +110,49 @@ describe('acomptes et facture finale', () => {
     expect(creerPiece(ctx, da(e1, e2)).totalCents).toBe(12000)
   })
 
+  test('un acompte préparé après la finale en brouillon garde le même numéro', async () => {
+    const ctx = contexte()
+    const { p, e1, da, ff } = chantier(ctx)
+    heure(ctx, { projetId: p.id, etapeId: e1, heuresC: 5000 })
+    const finale = creerPiece(ctx, ff)
+    const da1 = await emettre(ctx, creerPiece(ctx, da(e1)).id)
+    expect([finale.nom, da1.nom]).toEqual(['F40 FF', 'F40 DA1'])
+    expect(actualiserBrouillon(ctx, finale.id).totalCents).toBe(0)
+    expect(prochainNumero(ctx)).toBe(41)
+  })
+
+  test('une finale préparée avant la correction d’un acompte ne part pas avec l’ancien montant', async () => {
+    const ctx = contexte()
+    const { p, e1, da, ff } = chantier(ctx)
+    heure(ctx, { projetId: p.id, etapeId: e1, heuresC: 10000 })
+    const da1 = await emettre(ctx, creerPiece(ctx, da(e1)).id)
+    const finale = creerPiece(ctx, ff)
+    const v2 = corrigerPiece(ctx, da1.id)
+    enregistrerBrouillon(ctx, v2.id, saisie(v2, { rabaisType: 'pourcent', rabaisValeur: 5000 }))
+    await emettre(ctx, v2.id)
+    await expect(emettrePiece(ctx, finale.id)).rejects.toThrow(/Reprendre/)
+    actualiserBrouillon(ctx, finale.id)
+    expect((await emettre(ctx, finale.id)).totalCents).toBe(50000)
+    expect(lireProjetDetail(ctx, p.id).aFacturerCents).toBe(0)
+  })
+
+  test('une finale ne part pas avec des heures changées ou supprimées, mais bien si on en a seulement ajouté', async () => {
+    const ctx = contexte()
+    const { p, e1, ff } = chantier(ctx)
+    const h = heure(ctx, { projetId: p.id, etapeId: e1, heuresC: 5000 })
+    const autre = heure(ctx, { projetId: p.id, etapeId: e1, heuresC: 1000 })
+    const finale = creerPiece(ctx, ff)
+    enregistrerHeure(ctx, { ...h, heuresC: 7000 })
+    await expect(emettrePiece(ctx, finale.id)).rejects.toThrow(/Reprendre/)
+    expect(actualiserBrouillon(ctx, finale.id).totalCents).toBe(80000)
+    supprimerHeure(ctx, autre.id)
+    await expect(emettrePiece(ctx, finale.id)).rejects.toThrow(/Reprendre/)
+    expect(actualiserBrouillon(ctx, finale.id).totalCents).toBe(70000)
+    heure(ctx, { projetId: p.id, etapeId: e1, heuresC: 2000 })
+    expect((await emettre(ctx, finale.id)).totalCents).toBe(70000)
+    expect(lireProjetDetail(ctx, p.id).aFacturerCents).toBe(20000)
+  })
+
   test('après la facture finale, de nouvelles heures vont sur un nouveau numéro sans rien refacturer', async () => {
     const ctx = contexte()
     const { p, e1, da, ff } = chantier(ctx)
@@ -280,6 +323,16 @@ describe('émission', () => {
     enregistrerBrouillon(ctx, f.id, saisie(f, { lignes: [{ ...LIBRE, prix: 100 }] }))
     expect(controlerPiece(ctx, f.id).bloquants.join()).toMatch(/IBAN/)
     expect(existsSync(join(ctx.dossier, 'factures'))).toBe(false)
+  })
+
+  test('un montant démesuré est refusé clairement', async () => {
+    const ctx = contexte()
+    const f = creerPiece(ctx, { type: 'FF', projetId: null, clientId: client(ctx).id })
+    enregistrerBrouillon(ctx, f.id, saisie(f, { lignes: [{ ...LIBRE, prix: 100_000_000_000 }] }))
+    await expect(emettrePiece(ctx, f.id)).rejects.toThrow(/trop grand/)
+    expect(() => enregistrerBrouillon(ctx, f.id, saisie(f, { lignes: [{ ...LIBRE, quantite: 9e12, prix: 9e12 }] }))).toThrow(/illisible/)
+    enregistrerBrouillon(ctx, f.id, saisie(f, { lignes: [{ ...LIBRE, prix: 99_999_999_995 }] }))
+    expect((await emettre(ctx, f.id)).totalCents).toBe(99_999_999_995)
   })
 
   test('deux émissions simultanées ne font qu’une pièce', async () => {

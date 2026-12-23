@@ -33,6 +33,7 @@ function Formulaire({ depart }: { depart: TypeReglages }) {
   const [invalides, setInvalides] = useState<Record<string, boolean>>({})
   const { enCours, lancer } = useAction()
   const { donnees: essai } = useDonnees(bureau.essai, [])
+  const { donnees: problemes } = useDonnees(lecture.problemesDossiers, [])
   const mettre = <K extends keyof TypeReglages>(cle: K, plus: Partial<TypeReglages[K]>) => {
     setChange(true)
     setR((x) => ({ ...x, [cle]: typeof x[cle] === 'object' && !Array.isArray(x[cle]) ? { ...(x[cle] as object), ...(plus as object) } : plus }))
@@ -112,9 +113,10 @@ function Formulaire({ depart }: { depart: TypeReglages }) {
         <div className="cases"><label className="case"><input type="checkbox" checked={r.devis.signature} onChange={(e) => mettre('devis', { signature: e.target.checked })} />Place pour « Bon pour accord », date et signature</label></div>
       </section>
       <section className="carte"><h2>Dossiers</h2>
+        {problemes?.map((m) => <p key={m} className="etat rate" role="alert"><TriangleAlert size={16} /><span>{m}</span></p>)}
         {essai && <p>Pendant l'essai, ces dossiers sont fixés dans « test ». Vous choisirez les vrais après l'essai.</p>}
         <div className="grille">
-          {dossier('racine', 'Dossier des clients et projets', 'Les dossiers des nouveaux clients et projets y sont créés. Vide : aucun')}
+          {dossier('racine', 'Dossier des clients et projets', 'Les dossiers des nouveaux clients et projets y sont créés. Si vous le changez, les projets sont reliés à leurs dossiers du nouveau. Vide : aucun')}
           <Champ libelle="Sous-dossiers d'un nouveau projet" aide="Un par ligne" large><textarea rows={4} value={r.sousDossiers.join('\n')} onChange={(e) => mettre('sousDossiers', e.target.value.split('\n'))} /></Champ>
           {dossier('comptabilite', 'Dossier de comptabilité', 'Une copie de chaque facture y va, par année. Vide : 10_Comptabilité du dossier des clients, s’il existe')}
           {dossier('excel', 'Excel de secours', 'Vide : Documents, dossier Soft Gestion')}
@@ -192,7 +194,7 @@ function Sauvegardes({ essai }: { essai: boolean }) {
   if (!etat) return null
   return (
     <section className="carte"><h2>Sauvegardes</h2>
-      <p>Toutes les données et les PDF sont sauvegardés dans le dossier que vous choisissez, à l'ouverture, à la fermeture et toutes les deux heures.</p>
+      <p>Toutes les données et les PDF sont sauvegardés dans le dossier que vous choisissez, à l'ouverture et à la fermeture du logiciel.</p>
       {etat.dossier ? (
         <div className="sauvegarde">
           <div><span className="libelle">Dossier de sauvegarde</span><strong>{etat.dossier}</strong></div>

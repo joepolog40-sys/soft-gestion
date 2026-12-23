@@ -1,11 +1,11 @@
-import { mkdirSync, renameSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import ecrireExcel from 'write-excel-file/node'
 import { formaterDate } from '../commun/dates'
 import { CATEGORIES, NOMS_CATEGORIES } from '../commun/depenses'
 import { nomProjet } from '../commun/pieces'
 import type { Bilan } from '../commun/types'
-import type { Contexte } from './base'
+import { ErreurMetier, type Contexte } from './base'
 import { anneesBilan, lireBilan } from './bilan'
 import { listerDepenses } from './depenses'
 import { listerClients } from './clients'
@@ -109,9 +109,16 @@ export async function ecrireExcelBilan(ctx: Contexte, annee: number, chemin: str
   await ecrireExcel(feuilles as Parameters<typeof ecrireExcel>[0]).toFile(chemin)
 }
 
+/** Un dossier choisi puis renommé ou débranché n'est pas recréé : la copie y serait perdue de vue. */
+export function dossierExcel(ctx: Contexte, parDefaut: string): string {
+  const choisi = lireReglages(ctx).dossiers.excel
+  if (choisi && !ctx.essai && !existsSync(choisi)) throw new ErreurMetier(`Le dossier de l'Excel de secours est introuvable : ${choisi}. Choisissez-le dans les réglages.`)
+  return choisi || parDefaut
+}
+
 /** Écrit la copie de secours. Lève une erreur si le fichier est ouvert dans Excel : on réessaie alors plus tard. */
 export async function ecrireExcelSecours(ctx: Contexte, dossierParDefaut: string): Promise<string> {
-  const dossier = lireReglages(ctx).dossiers.excel || dossierParDefaut
+  const dossier = dossierExcel(ctx, dossierParDefaut)
   mkdirSync(dossier, { recursive: true })
   const chemin = join(dossier, NOM_EXCEL)
   const provisoire = `${chemin}.tmp`

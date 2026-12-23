@@ -11,14 +11,15 @@ import {
   pdfDeDevis, refuserDevis, rouvrirDevis, supprimerDevis,
 } from './devis'
 import { enregistrerDepense, listerDepenses, supprimerDepense } from './depenses'
-import { proposerDossierClient, proposerDossierProjet } from './dossiers'
+import { refaireCopies } from './copies'
+import { changerReglages, problemesDossiers, proposerDossierClient, proposerDossierProjet, relierDossiers } from './dossiers'
 import { enregistrerHeure, listerHeures, supprimerHeure } from './heures'
 import {
   actualiserBrouillon, annulerAvoir, controlerPiece, corrigerPiece, creerAvoir, creerPiece, emettrePiece, enregistrerBrouillon,
   enregistrerPaiement, heuresADemander, lirePieceDetail, listerPieces, pdfDePiece, prochainNumero, supprimerBrouillon, supprimerPaiement,
 } from './pieces'
 import { enregistrerProjet, lireProjetDetail, listerProjets, supprimerProjet } from './projets'
-import { enregistrerReglages, lireReglages } from './reglages'
+import { lireReglages } from './reglages'
 import { reprendre } from './reprise'
 import { listerSauvegardes } from './sauvegarde'
 
@@ -33,6 +34,7 @@ export function creerApi(ctx: Contexte) {
       projet: (id: number) => lireProjetDetail(ctx, id),
       dossierClient: (nom: string, code: string, sorte: SorteDossier) => proposerDossierClient(ctx, { nom, code }, sorte),
       dossierProjet: (p: ProjetSaisi) => (p.clientId ? proposerDossierProjet(ctx, lireClient(ctx, p.clientId), p) : null),
+      problemesDossiers: () => problemesDossiers(ctx),
       heures: (filtre: FiltreHeures) => listerHeures(ctx, filtre),
       heuresADemander: (projetId: number) => heuresADemander(ctx, projetId),
       pieces: (filtre: { projetId?: number; clientId?: number } = {}) => listerPieces(ctx, filtre),
@@ -53,7 +55,12 @@ export function creerApi(ctx: Contexte) {
     ecriture: {
       enregistrerClient: (c: ClientSaisi) => enregistrerClient(ctx, c),
       supprimerClient: (id: number) => supprimerClient(ctx, id),
-      enregistrerProjet: (p: ProjetSaisi) => enregistrerProjet(ctx, p),
+      enregistrerProjet: (p: ProjetSaisi) => {
+        const enregistre = enregistrerProjet(ctx, p)
+        // Un projet qui reçoit son dossier y retrouve ses PDF déjà émis.
+        refaireCopies(ctx)
+        return enregistre
+      },
       supprimerProjet: (id: number) => supprimerProjet(ctx, id),
       enregistrerHeure: (h: HeureSaisie) => enregistrerHeure(ctx, h),
       supprimerHeure: (id: number) => supprimerHeure(ctx, id),
@@ -76,11 +83,24 @@ export function creerApi(ctx: Contexte) {
       accepterDevis: (id: number, a: AcceptationDevis) => accepterDevis(ctx, id, a),
       refuserDevis: (id: number, date: string) => refuserDevis(ctx, id, date),
       rouvrirDevis: (id: number) => rouvrirDevis(ctx, id),
-      reprendre: (texte: string) => reprendre(ctx, texte),
+      reprendre: (texte: string) => {
+        const bilan = reprendre(ctx, texte)
+        relierDossiers(ctx)
+        return bilan
+      },
       enregistrerDepense: (d: DepenseSaisie) => enregistrerDepense(ctx, d),
       supprimerDepense: (id: number) => supprimerDepense(ctx, id),
       enregistrerBilan: (annee: number, b: BilanSaisi) => enregistrerBilan(ctx, annee, b),
-      enregistrerReglages: (r: Reglages) => enregistrerReglages(ctx, r),
+      enregistrerReglages: (r: Reglages) => {
+        const enregistres = changerReglages(ctx, r)
+        refaireCopies(ctx)
+        return enregistres
+      },
+      /** Dossier du projet, cherché à nouveau s'il a été renommé ou déplacé. */
+      trouverDossier: (id: number) => {
+        relierDossiers(ctx)
+        return lireProjetDetail(ctx, id).dossier
+      },
     },
   }
 }

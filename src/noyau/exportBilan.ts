@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, renameSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import type { Contexte } from './base'
 import { lireBilan } from './bilan'
-import { ecrireExcelBilan } from './excel'
+import { dossierExcel, ecrireExcelBilan } from './excel'
 import { ecrireSansEcraser } from './fichiers'
 import { genererPdfBilan } from './pdfBilan'
 import { lireReglages } from './reglages'
@@ -10,7 +10,7 @@ import { lireReglages } from './reglages'
 /** Écrit le récapitulatif d'une année en PDF et en Excel, à côté de l'Excel de secours, sans remplacer un ancien. */
 export async function exporterBilan(ctx: Contexte, annee: number, dossierParDefaut: string): Promise<{ pdf: string; excel: string }> {
   const reglages = lireReglages(ctx)
-  const dossier = join(reglages.dossiers.excel || dossierParDefaut, 'Bilans')
+  const dossier = join(dossierExcel(ctx, dossierParDefaut), 'Bilans')
   mkdirSync(dossier, { recursive: true })
   const pdf = await genererPdfBilan(lireBilan(ctx, annee), reglages.entreprise.nom, ctx.aujourdhui())
   const nom = `Récapitulatif ${annee} au ${ctx.aujourdhui()}`

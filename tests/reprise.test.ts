@@ -1,13 +1,14 @@
 import { existsSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, test } from 'vitest'
+import { lireBilan } from '../src/noyau/bilan'
 import { enregistrerClient, listerClients } from '../src/noyau/clients'
 import { listerHeures } from '../src/noyau/heures'
-import { cheminPdf, listerPieces, lirePieceDetail, prochainNumero } from '../src/noyau/pieces'
+import { actualiserBrouillon, cheminPdf, corrigerPiece, heuresADemander, listerPieces, lirePieceDetail, prochainNumero } from '../src/noyau/pieces'
 import { listerProjets, lireProjetDetail } from '../src/noyau/projets'
 import { enregistrerReglages, lireReglages } from '../src/noyau/reglages'
 import { FORMAT_REPRISE, reprendre, type FichierReprise } from '../src/noyau/reprise'
-import { IBAN_EXEMPLE, REGLAGES_TEST, contexte } from './aide'
+import { IBAN_EXEMPLE, REGLAGES_TEST, contexte, emettre } from './aide'
 
 const PDF = Buffer.from('%PDF-1.4 inventé').toString('base64')
 const ligne = (description: string, quantite: number, prix: number, acompte?: string) =>
@@ -63,6 +64,28 @@ describe('reprise de données existantes', () => {
     const finale = listerPieces(ctx).find((p) => p.type === 'FF' && p.projetId)!
     expect(lirePieceDetail(ctx, finale.id).lignes[1]).toMatchObject({ origine: 'acompte', acompteId: expect.any(Number) })
     expect(lireProjetDetail(ctx, finale.projetId!).aFacturerCents).toBe(0)
+  })
+
+  test('travaux en cours : un acompte repris n’est déduit qu’une fois', () => {
+    const ctx = contexte()
+    charger(ctx, fichier())
+    // 8 heures à 100 francs, dont 5 déjà demandées en acompte.
+    expect(lireBilan(ctx, 2026).travauxCents).toBe(30000)
+    expect(lireBilan(ctx, 2025).travauxCents).toBe(0)
+  })
+
+  test('corriger une pièce reprise garde ses heures : rien n’est facturé deux fois', async () => {
+    const ctx = contexte()
+    charger(ctx, fichier())
+    const acompte = listerPieces(ctx).find((p) => p.type === 'DA')!
+    enregistrerClient(ctx, { ...listerClients(ctx)[0]!, rue: 'Rue Test', npa: '1700', localite: 'Fribourg' })
+    const v2 = corrigerPiece(ctx, acompte.id)
+    expect(actualiserBrouillon(ctx, v2.id).totalCents).toBe(50000)
+    await emettre(ctx, v2.id)
+    const libres = heuresADemander(ctx, acompte.projetId!).reduce((s, e) => s + e.heuresC, 0)
+    expect(libres).toBe(3000)
+    expect(lireProjetDetail(ctx, acompte.projetId!).aFacturerCents).toBe(30000)
+    expect(lireBilan(ctx, 2026).travauxCents).toBe(30000)
   })
 
   test('recharger n’ajoute que le nouveau et respecte les corrections faites entre-temps', () => {

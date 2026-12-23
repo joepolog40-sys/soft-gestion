@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { _electron, expect, test as base, type ElectronApplication, type Page } from '@playwright/test'
@@ -338,6 +338,75 @@ test('les dossiers des nouveaux clients et projets sont créés', async ({ l }) 
   const [projet] = readdirSync(join(racine, entreprise!))
   expect(readdirSync(join(racine, entreprise!, projet!))).toContain('01_Offres')
   await expect(page.getByRole('button', { name: 'Ouvrir le dossier' })).toBeVisible()
+})
+
+test('passage à un dossier principal tout neuf, avec les projets en cours copiés', async ({ l }) => {
+  let { page } = l
+  const ancienne = join(l.dossier, 'Ancien dossier')
+  const neuve = join(l.dossier, 'Dossier neuf')
+  for (const d of [ancienne, neuve]) mkdirSync(join(d, '10_Comptabilité'), { recursive: true })
+  const reglerRacine = async (chemin: string) => {
+    await menu(page, 'Réglages')
+    await page.getByLabel('Dossier des clients et projets').fill(chemin)
+    await page.getByRole('button', { name: 'Enregistrer', exact: true }).click()
+    await expect(page.getByText('Réglages enregistrés.')).toBeVisible()
+  }
+  await regler(page)
+  await reglerRacine(ancienne)
+  await creerProjet(page)
+  const [projet] = readdirSync(join(ancienne, '01_Menuiserie Inventée SA'))
+
+  // Le projet est copié dans une entreprise écrite en un mot, avec deux chiffres inversés. L'ancien dossier devient une archive.
+  const copie = join(neuve, '01_MenuiserieInventée', projet!.replace('12345', '12354'))
+  cpSync(join(ancienne, '01_Menuiserie Inventée SA', projet!), copie, { recursive: true })
+  renameSync(ancienne, join(l.dossier, 'Archive'))
+  page = await l.relancer()
+  await menu(page, 'Réglages')
+  await expect(page.getByRole('alert').getByText(`Le dossier des clients et projets est introuvable : ${ancienne}`)).toBeVisible()
+  await photo(page, 'dossier-introuvable')
+  await reglerRacine(neuve)
+  await expect(page.getByRole('alert')).toHaveCount(0)
+
+  const facturer = async (nom: string) => {
+    await menu(page, 'Projets')
+    await page.getByRole('row', { name: /12345/ }).click()
+    await page.getByRole('button', { name: "Demande d'acompte" }).click()
+    const d = page.getByRole('dialog')
+    await d.getByRole('radio', { name: 'Montant ou pourcentage' }).click()
+    await d.getByLabel('Montant (CHF)').fill('500')
+    await d.getByRole('button', { name: "Préparer l'acompte" }).click()
+    await emettre(page, nom)
+  }
+  await facturer('F77 DA1')
+  expect(readdirSync(join(copie, 'F77'))).toEqual(['DA1_F77.pdf'])
+  expect(readdirSync(join(neuve, '10_Comptabilité', String(new Date().getFullYear())))).toHaveLength(1)
+  expect(readdirSync(neuve).sort()).toEqual(['01_MenuiserieInventée', '10_Comptabilité'])
+  expect(existsSync(ancienne)).toBe(false)
+
+  // Un dossier au nom sans rapport se choisit à la main, et ce choix tient après un redémarrage.
+  const choisi = join(neuve, '01_MenuiserieInventée', 'Chantier du lac')
+  mkdirSync(choisi)
+  await l.appli.evaluate(({ dialog }, c) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [c] }) }, choisi)
+  await menu(page, 'Projets')
+  await page.getByRole('row', { name: /12345/ }).click()
+  await page.getByRole('button', { name: 'Modifier' }).click()
+  const m = page.getByRole('dialog', { name: 'Modifier le projet' })
+  await m.getByRole('button', { name: 'Choisir…' }).click()
+  await expect(m.getByLabel('Dossier du projet')).toHaveValue(choisi)
+  await m.getByRole('button', { name: 'Enregistrer' }).click()
+  await expect(m).toHaveCount(0)
+  page = await l.relancer()
+  await facturer('F77 DA2')
+  expect(readdirSync(join(choisi, 'F77'))).toEqual(['DA2_F77.pdf'])
+  expect(readdirSync(join(copie, 'F77'))).toHaveLength(1)
+})
+
+test('l’arrêt de Windows fait aussi la sauvegarde', async ({ l }) => {
+  const sauvegardes = join(l.dossier, 'donnees', 'sauvegardes')
+  await expect.poll(() => (existsSync(sauvegardes) ? readdirSync(sauvegardes).filter((n) => n.endsWith('.sqlite')).length : 0)).toBe(1)
+  rmSync(sauvegardes, { recursive: true })
+  await l.appli.evaluate(({ BrowserWindow }) => { (BrowserWindow.getAllWindows()[0] as Electron.BrowserWindow).emit('session-end') })
+  expect(readdirSync(sauvegardes)).toHaveLength(1)
 })
 
 test('du devis à la facture finale sans rien retaper', async ({ l }) => {

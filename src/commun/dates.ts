@@ -10,8 +10,9 @@ export function dateLocale(d: Date): string {
 const enUtc = (date: string) => new Date(`${date}T00:00:00Z`)
 const depuisUtc = (d: Date) => d.toISOString().slice(0, 10)
 
+/** Une vraie date, de 2000 à 2199 : « 0026 » est une année à moitié tapée. */
 export function estDate(texte: unknown): texte is string {
-  if (typeof texte !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(texte)) return false
+  if (typeof texte !== 'string' || !/^2[01]\d{2}-\d{2}-\d{2}$/.test(texte)) return false
   const d = enUtc(texte)
   return !Number.isNaN(d.getTime()) && depuisUtc(d) === texte
 }

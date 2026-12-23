@@ -20,6 +20,7 @@ Une nouvelle fonction s'ajoute dans `src/noyau`, puis dans `src/noyau/api.ts` : 
 - Dates en texte `AAAA-MM-JJ`, en heure locale.
 - Le total d'une pièce est toujours la somme des lignes affichées : `calculerTotaux` est le seul calcul.
 - Une pièce s'identifie par numéro, type, rang et version. `DA1`, `DA2` et `FF` d'un projet partagent le numéro.
+- Une FF ne part pas si un acompte déduit ou des heures comptées ont changé depuis sa préparation : il faut d'abord « Reprendre ».
 - Une pièce émise ne change plus : montant, date, heures jointes et PDF. Une correction est une nouvelle version, ou un avoir.
 - Une DA compte les heures qu'aucune autre pièce ne compte. Une FF compte toutes les heures du projet, puis déduit les DA réellement émises à leur montant figé. Des heures ajoutées ou changées après une DA arrivent donc toujours sur la FF.
 - Un devis émis ne change plus : une correction est une nouvelle version, qui remplace l'ancienne à son émission. L'accord du client fige le montant accepté.
@@ -38,7 +39,19 @@ Une nouvelle fonction s'ajoute dans `src/noyau`, puis dans `src/noyau/api.ts` : 
 | Menuiserie | `01_Particuliers\<client>` |
 | Certificat | `00_CECB\<numéro>` ; ses factures dans `00_CECB\F..` |
 
-Le chemin d'un projet est gardé dans `projets.dossier`. Renommer un client ou un projet ne renomme aucun dossier.
+Le chemin d'un projet est gardé dans `projets.dossier`. Renommer un client ou un projet ne renomme aucun dossier. Ce chemin se choisit aussi à la main dans « Modifier » : ce choix reste, tant que le dossier existe dans la racine.
+
+### Reconnaître un dossier
+
+Majuscules, accents, espaces, tirets et forme juridique (SA, Sàrl…) ne comptent pas. Un projet technique se reconnaît aussi à son numéro, même avec deux chiffres inversés si le libellé est le même et qu'aucun autre projet ne le revendique. Dans le doute, aucun dossier n'est choisi.
+
+### Changer de dossier racine
+
+`changerReglages` relie les projets à leurs dossiers dans la nouvelle racine, sans rien créer ni déplacer. La comptabilité et l'Excel de secours suivent s'ils étaient dans l'ancienne. Un projet introuvable dans la nouvelle garde son ancien chemin. `relierDossiers` fait la même recherche au démarrage, pour un dossier renommé. `problemesDossiers` liste dans les réglages ce qui empêcherait de ranger un fichier au bon endroit.
+
+### Copies en attente
+
+L'original d'un PDF est toujours dans les données. Ses copies dans le projet et la comptabilité sont notées en attente dans la même transaction que l'émission (`copiesEnAttente`, dans la table `reglages`), puis rayées une fois faites. `refaireCopies` reprend celles qui restent au démarrage, toutes les dix minutes et quand un dossier est choisi. Un fichier identique n'est pas copié deux fois.
 
 ## Devis
 
@@ -51,7 +64,7 @@ Le chemin d'un projet est gardé dans `projets.dossier`. Renommer un client ou u
 
 - `depenses.paye_le` vide : pas encore payée. Au 31 décembre, ce qui n'est pas payé à cette date est une dette.
 - `src/noyau/bilan.ts` calcule tout à partir des données actuelles, sur les dates des factures (`pieces.date`) et des paiements. Rien n'est figé : seuls le stock, les travaux en cours corrigés, la part privée et les remarques sont gardés (`bilans`).
-- Travaux en cours : une estimation d'après les heures, par projet non archivé.
+- Travaux en cours : une estimation par projet non archivé, calculée comme le reste à facturer mais à la date voulue. À l'heure, les heures qu'aucune FF émise ne compte ; au forfait, les heures au tarif sans dépasser le prix convenu ; dans les deux cas, moins toutes les DA pas encore déduites, à leur montant.
 - Les exports vont dans `Bilans`, à côté de l'Excel de secours, sans remplacer un ancien.
 
 ## Données
@@ -60,7 +73,7 @@ Tout est dans `%APPDATA%\Soft Gestion\donnees` : `gestion.sqlite`, `factures\<an
 
 ### Sauvegardes
 
-`src/noyau/sauvegarde.ts`. À l'ouverture, à la fermeture, toutes les deux heures et à chaque nouveau jour : une copie vérifiée de la base dans `sauvegardes`, puis la même, avec les PDF, dans `Sauvegarde Soft Gestion` du dossier choisi dans les réglages. L'essai utilise `Sauvegarde Soft Gestion (essai)`. On garde 30 jours et la première copie de chaque mois.
+`src/noyau/sauvegarde.ts`. À l'ouverture et à la fermeture du logiciel, ou à l'arrêt de Windows (une sauvegarde qui échoue est réessayée toutes les dix minutes) : une copie vérifiée de la base dans `sauvegardes`, puis la même, avec les PDF, dans `Sauvegarde Soft Gestion` du dossier choisi dans les réglages. L'essai utilise `Sauvegarde Soft Gestion (essai)`. On garde 30 jours et la première copie de chaque mois.
 
 - Une sauvegarde du jour que ce logiciel n'a pas écrite lui-même (autre ordinateur, avant une restauration) est mise de côté, jamais remplacée. `etat-sauvegarde.json` garde son empreinte et la date du dernier succès ou échec.
 - « Réussie » veut dire écrite dans le dossier. Le logiciel ne sait pas si kDrive l'a déjà envoyée en ligne.

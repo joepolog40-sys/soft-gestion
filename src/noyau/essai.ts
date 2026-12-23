@@ -19,7 +19,10 @@ export function enEssai(dossierLogiciel: string): boolean {
 
 export function choisirMode(dossierLogiciel: string, essai: boolean): void {
   mkdirSync(dossierLogiciel, { recursive: true })
-  writeFileSync(join(dossierLogiciel, FICHIER_MODE), JSON.stringify({ essai }))
+  // D'un seul coup : une coupure ici ne doit pas laisser un fichier vide, qui ramènerait à l'essai.
+  const provisoire = join(dossierLogiciel, `${FICHIER_MODE}.tmp`)
+  writeFileSync(provisoire, JSON.stringify({ essai }), { flush: true })
+  renameSync(provisoire, join(dossierLogiciel, FICHIER_MODE))
 }
 
 /** Au premier essai, part d'une copie des vraies données s'il y en a. Ensuite, reprend l'essai en cours. */

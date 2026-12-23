@@ -5,7 +5,7 @@ import { arrondir } from '../commun/argent'
 import { ajouterJours, estDate, formaterDate } from '../commun/dates'
 import { nomDevis } from '../commun/devis'
 import { erreurIban } from '../commun/iban'
-import { calculerTotaux, descriptifProjet, libelleRabais, montantLigne, nomPiece, titreEtape, typeCourt } from '../commun/pieces'
+import { calculerTotaux, descriptifProjet, libelleRabais, ligneLisible, MONTANT_MAX, montantLigne, nomPiece, titreEtape, typeCourt } from '../commun/pieces'
 import type {
   Adresse, BrouillonSaisi, Controle, Emission, Heure, Ligne, NouvellePiece, Paiement, PieceBase, PieceDetail, PieceResume, Projet,
 } from '../commun/types'
@@ -13,7 +13,7 @@ import { ErreurMetier, noter, type Contexte } from './base'
 import { lireClient } from './clients'
 import type { ContenuPiece, Decompte } from './contenu'
 import { devisAFacturer, lignesDuDevis } from './devis'
-import { copierDansDossiers, ecrireSansEcraser, nomFichierArchive } from './fichiers'
+import { copierDansDossiers, ecrireSansEcraser, nomFichierArchive, noterAttente, type EchecCopie, type LieuCopie } from './fichiers'
 import { genererPdf } from './pdf'
 import { lireEtapes, lireProjet } from './projets'
 import { lireReglages } from './reglages'
@@ -256,7 +256,9 @@ function actualiser(ctx: Contexte, p: LignePiece): void {
     ...lignesDesAcomptes(p, acomptesADeduire(ctx, p)),
   ]
   ecrireLignes(ctx, p.id, lignes)
-  ecrireHeures(ctx, p.id, heures)
+  // La correction d'une pièce reprise d'un ancien fichier garde les heures qu'elle a déjà facturées.
+  const reprises = !p.baseHeures && ctx.base.une('SELECT 1 FROM piece_heures WHERE piece_id = ? AND facturee = 1', p.id)
+  if (!reprises) ecrireHeures(ctx, p.id, heures)
 }
 
 /** Reprend les heures, les devis acceptés et les acomptes actuels dans un brouillon. */
@@ -297,6 +299,20 @@ function ecarts(ctx: Contexte, p: LignePiece): string[] {
   return messages
 }
 
+/** Un acompte déduit qui n'est plus valable, ou plus à ce montant. Un acompte retiré à la main n'en fait pas partie. */
+function acomptePerime(ctx: Contexte, p: LignePiece, lignes: Ligne[]): boolean {
+  const attendus = new Map(acomptesADeduire(ctx, p).map((a) => [a.id, a.montant]))
+  return lignes.some((l) => l.acompteId !== null && attendus.get(l.acompteId) !== -l.prix)
+}
+
+/** Heures comptées sur ce brouillon, puis changées ou supprimées. Des heures ajoutées depuis iront simplement sur la suite. */
+function heuresPerimees(ctx: Contexte, p: LignePiece): boolean {
+  return p.baseHeures && ctx.base.une(`
+    SELECT 1 FROM piece_heures ph LEFT JOIN heures h ON h.id = ph.heure_id
+    WHERE ph.piece_id = ? AND ph.facturee = 1 AND (h.id IS NULL OR h.projet_id IS NOT ? OR h.heures_c <> ph.heures_c OR h.deplacement <> ph.deplacement)`,
+  p.id, p.projetId) !== undefined
+}
+
 // ---------------------------------------------------------------- Création
 
 /** Le numéro suit la plus grande facture existante : un brouillon supprimé libère donc le sien. */
@@ -305,11 +321,11 @@ export function prochainNumero(ctx: Contexte): number {
   return Math.max(lireReglages(ctx).facturation.premierNumero, ...numeros.map((n) => n + 1))
 }
 
-/** Numéro partagé par les pièces d'un projet, jusqu'à sa facture finale. Un nouveau numéro repart ensuite. */
+/** Numéro partagé par les pièces d'un projet, jusqu'à l'émission de sa facture finale. Un nouveau numéro repart ensuite. */
 function numeroPourProjet(ctx: Contexte, projetId: number): string {
   const ouvert = ctx.base.une<{ numero: string }>(`
-    SELECT f.numero FROM pieces f WHERE f.projet_id = ? AND f.type = 'DA' AND f.statut <> 'remplacee'
-      AND NOT EXISTS (SELECT 1 FROM pieces ff WHERE ff.projet_id = f.projet_id AND ff.numero = f.numero AND ff.type = 'FF')
+    SELECT f.numero FROM pieces f WHERE f.projet_id = ? AND f.type IN ('DA', 'FF') AND f.statut <> 'remplacee'
+      AND NOT EXISTS (SELECT 1 FROM pieces ff WHERE ff.projet_id = f.projet_id AND ff.numero = f.numero AND ff.type = 'FF' AND ff.statut <> 'brouillon')
     ORDER BY f.id DESC`, projetId)
   return ouvert?.numero ?? String(prochainNumero(ctx))
 }
@@ -462,7 +478,7 @@ export function enregistrerBrouillon(ctx: Contexte, id: number, saisi: Brouillon
     const devis = new Set(avant.map((l) => l.devisId))
     const acomptes = new Map(avant.filter((l) => l.acompteId !== null).map((l) => [l.acompteId, l]))
     ecrireLignes(ctx, id, saisi.lignes.flatMap((l): Ligne[] => {
-      if (!Number.isSafeInteger(l.quantite) || !Number.isSafeInteger(l.prix)) throw new ErreurMetier('Une quantité ou un prix est illisible.')
+      if (!ligneLisible(l)) throw new ErreurMetier('Une quantité ou un prix est illisible.')
       // Le montant d'un acompte vient toujours de la pièce émise ; la ligne peut seulement être retirée.
       if (l.origine === 'acompte') {
         const acompte = acomptes.get(l.acompteId)
@@ -501,6 +517,7 @@ export function controlerPiece(ctx: Contexte, id: number): Controle {
   const complete = (a: Adresse) => Boolean(a.nom && a.npa && a.localite)
 
   if (!lignes.some((l) => l.type === 'ligne')) bloquants.push("La facture n'a aucune ligne.")
+  if (total > MONTANT_MAX) bloquants.push('Le total de la facture est trop grand. Vérifiez les quantités et les prix.')
   if (!complete(client)) bloquants.push(`L'adresse de ${client.nom} est incomplète (NPA et localité).`)
   if (!complete(r.entreprise)) bloquants.push("L'adresse de l'entreprise est incomplète dans les réglages.")
   if (p.type !== 'AV' && total > 0) {
@@ -515,6 +532,9 @@ export function controlerPiece(ctx: Contexte, id: number): Controle {
     if (finale) bloquants.push(`${nomPiece(finale)} est déjà émise : elle ne pourrait plus déduire cet acompte.`)
   }
   if (p.type === 'FF') {
+    // Émise ainsi, elle déduirait un faux montant, ou bloquerait des heures à leur ancienne valeur.
+    if (acomptePerime(ctx, p, lignes)) bloquants.push("Un acompte déduit a changé depuis la préparation de cette facture. Cliquez d'abord sur « Reprendre ».")
+    if (heuresPerimees(ctx, p)) bloquants.push("Des heures comptées sur cette facture ont été modifiées ou supprimées depuis. Cliquez d'abord sur « Reprendre ».")
     if (total < 0) avertissements.push('Le total est négatif : la facture partira sans bulletin QR.')
     if (lignes.some((l) => l.devisId !== null && l.type === 'ligne' && /impr[ée]vu/i.test(l.description) && montantLigne(l) > 0))
       avertissements.push("La réserve pour imprévus du devis est facturée. Retirez-la si elle n'a pas servi.")
@@ -623,6 +643,17 @@ export function cheminPdf(ctx: Contexte, id: number): string {
   return chemin
 }
 
+const TOUS_LIEUX: LieuCopie[] = ['projet', 'comptabilite']
+
+/** Copie le PDF d'une pièce émise dans les dossiers. Ce qui échoue reste en attente. */
+export function rangerPiece(ctx: Contexte, id: number, lieux: LieuCopie[] = TOUS_LIEUX): EchecCopie[] {
+  const p = lirePiece(ctx, id)
+  const projet = p.projetId === null ? null : lireProjet(ctx, p.projetId)
+  const echecs = copierDansDossiers(ctx, p, p.date!, lireClient(ctx, p.clientId), projet, readFileSync(cheminPdf(ctx, id)), lieux)
+  noterAttente(ctx, 'piece', id, echecs.map((e) => e.lieu))
+  return echecs
+}
+
 /** Fige la pièce : montant, date, heures et PDF ne changent plus. */
 export async function emettrePiece(ctx: Contexte, id: number): Promise<Emission> {
   const p = lireBrouillon(ctx, id)
@@ -644,7 +675,7 @@ export async function emettrePiece(ctx: Contexte, id: number): Promise<Emission>
     rmSync(join(ctx.dossier, relatif), { force: true })
     throw e
   }
-  const avertissements = copierDansDossiers(ctx, p, contenu.date, client, projet, pdf)
+  const avertissements = rangerPiece(ctx, id).map((e) => e.message).filter(Boolean)
   return { piece: lirePieceDetail(ctx, id), avertissements }
 
   function figer(): void {
@@ -664,6 +695,8 @@ export async function emettrePiece(ctx: Contexte, id: number): Promise<Emission>
       statut: 'emise', date: contenu.date, echeance: contenu.echeance, totalCents: contenu.totaux.total, contenu: fige,
       emiseLe: new Date().toISOString(), pdfFichier: relatif, pdfSha256: createHash('sha256').update(pdf).digest('hex'),
     })
+    // Noté avant de copier : même après une coupure, les copies seront faites.
+    noterAttente(ctx, 'piece', id, TOUS_LIEUX)
     noter(ctx, 'piece', id, 'émise', { nom: contenu.nom, total: contenu.totaux.total, date: contenu.date })
     })
   }

@@ -25,6 +25,11 @@ const HAUTEUR_QR = (105 / 25.4) * 72
  */
 export function texteImprimable(texte: string): string {
   return texte
+    // Signes invisibles, souvent collés depuis un e-mail ou un site.
+    .replace(/[\u200b-\u200f\u2028-\u202e\u2060-\u2064\ufeff\u00ad]/g, (c) => (c === '\u2028' || c === '\u2029' ? '\n' : ''))
+    .replace(/\u000b|\u000c/g, '\n')
+    .replace(/[\u0000-\u0008\u000e-\u001f\u007f-\u009f]/g, '')
+    .replace(/\u2192/g, '->').replace(/\u2190/g, '<-').replace(/\u2264/g, '<=').replace(/\u2265/g, '>=')
     .replace(/[\u202f\u2007\u2009]/g, '\u00a0')
     .replace(/[\u2010\u2011\u2212]/g, '-')
     .replace(/[\u02bc\u2032]/g, '’')

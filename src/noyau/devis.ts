@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { formaterQuantite, partPourcent } from '../commun/argent'
 import { ajouterJours, estDate, formaterDate } from '../commun/dates'
 import { chiffrerDevis, choixRetenus, nomDevis, sectionsDevis, sectionsRetenues, totauxRetenus, type SectionDevis } from '../commun/devis'
-import { descriptifProjet, libelleRabais, montantLigne, nomPiece, nomProjet } from '../commun/pieces'
+import { descriptifProjet, libelleRabais, ligneLisible, MONTANT_MAX, montantLigne, nomPiece, nomProjet } from '../commun/pieces'
 import type {
   AcceptationDevis, Controle, DevisAccepte, DevisDetail, DevisResume, DevisSaisi, Ligne, LigneDevis, NouveauDevis, PieceBase, Projet,
 } from '../commun/types'
@@ -12,7 +12,7 @@ import { ErreurMetier, noter, type Contexte } from './base'
 import { lireClient } from './clients'
 import type { ContenuDevis, SectionImprimee } from './contenu'
 import { dossierEcriture, dossierFactures } from './dossiers'
-import { ecrireSansEcraser, nomPropre } from './fichiers'
+import { ecrireSansEcraser, nomPropre, noterAttente, ranger, SANS_DOSSIER, type EchecCopie } from './fichiers'
 import { genererPdfDevis } from './pdfDevis'
 import { creerPiece } from './pieces'
 import { enregistrerProjet, lireProjet, lireProjetDetail } from './projets'
@@ -176,7 +176,7 @@ export function enregistrerDevis(ctx: Contexte, id: number, saisi: DevisSaisi): 
       throw new ErreurMetier("L'acompte à la commande doit être entre 0 et 100 %.")
     if (!Number.isInteger(saisi.rabaisValeur) || saisi.rabaisValeur < 0) throw new ErreurMetier('Le rabais doit être un nombre positif.')
     if (saisi.rabaisType === 'pourcent' && saisi.rabaisValeur > 10000) throw new ErreurMetier('Le rabais ne peut pas dépasser 100 %.')
-    if (saisi.lignes.some((l) => !Number.isSafeInteger(l.quantite) || !Number.isSafeInteger(l.prix))) throw new ErreurMetier('Une quantité ou un prix est illisible.')
+    if (saisi.lignes.some((l) => !ligneLisible(l))) throw new ErreurMetier('Une quantité ou un prix est illisible.')
     ctx.base.modifier('devis', id, {
       numero, date: saisi.date, validiteJours: saisi.validiteJours, clientFinal: saisi.clientFinal.trim(), lieu: saisi.lieu.trim(),
       objet: saisi.objet.trim(), reference: saisi.reference.trim(), type: saisi.type, texte: saisi.texte.trim(), conditions: saisi.conditions.trim(),
@@ -214,6 +214,7 @@ export function controlerDevis(ctx: Contexte, id: number): Controle {
   if (!entreprise.nom || !entreprise.npa || !entreprise.localite) bloquants.push("L'adresse de l'entreprise est incomplète dans les réglages.")
   if (!lignes.some((l) => l.type === 'ligne')) bloquants.push("Le devis n'a aucune ligne.")
   else if (totaux.total <= 0) bloquants.push('Le total du devis doit être positif.')
+  else if (totaux.total > MONTANT_MAX) bloquants.push('Le total du devis est trop grand. Vérifiez les quantités et les prix.')
   for (const s of sections) if (s.choix !== 'compris' && !s.lignes.length) bloquants.push(`« ${s.nom} » n'a aucune ligne.`)
   if (d.corrigeId !== null) {
     const ancien = lireBase(ctx, d.corrigeId)
@@ -280,29 +281,26 @@ function nomFichierDevis(ctx: Contexte, d: LigneBase): string {
 }
 
 /** Les projets d'entreprise ont un dossier « 01_Offres ». Chez un particulier, les devis vont dans « Devis ». */
-function sousDossierDevis(racine: string, type: Projet['type']): string {
-  return join(racine, type === 'technique' || existsSync(join(racine, '01_Offres')) ? '01_Offres' : 'Devis')
+function sousDossierDevis(type: Projet['type'], racine: string): string {
+  return type === 'technique' || existsSync(join(racine, '01_Offres')) ? '01_Offres' : 'Devis'
 }
 
 /** Range une copie avec le projet, sinon chez le client s'il a déjà un dossier. Un échec est signalé, il ne bloque pas le devis. */
-function ranger(ctx: Contexte, id: number): string[] {
+export function rangerDevis(ctx: Contexte, id: number): EchecCopie[] {
   const d = lireBase(ctx, id)
   const projet = d.projetId === null ? null : lireProjet(ctx, d.projetId)
   const client = lireClient(ctx, d.clientId)
   const racine = projet ? dossierEcriture(ctx, client, projet) : dossierFactures(ctx, client, null)?.racine
-  if (!racine) return []
-  try {
-    if (!existsSync(racine)) throw new Error('dossier introuvable')
-    const dossier = sousDossierDevis(racine, projet?.type ?? d.type)
-    const nom = nomFichierDevis(ctx, d)
-    const pdf = readFileSync(cheminPdfDevis(ctx, id))
-    // Déjà rangé au même endroit à l'émission.
-    if (existsSync(join(dossier, nom)) && readFileSync(join(dossier, nom)).equals(pdf)) return []
-    ecrireSansEcraser(dossier, nom, pdf)
-    return []
+  const echecs: EchecCopie[] = []
+  if (!racine) {
+    if (projet) echecs.push({ lieu: 'projet', message: lireReglages(ctx).dossiers.racine ? SANS_DOSSIER : '', sansDossier: true })
+  } else try {
+    ranger(racine, sousDossierDevis(projet?.type ?? d.type, racine), nomFichierDevis(ctx, d), readFileSync(cheminPdfDevis(ctx, id)))
   } catch (e) {
-    return [`La copie du devis n'a pas pu être rangée (${racine}) : ${(e as Error).message}.`]
+    echecs.push({ lieu: 'projet', message: `La copie du devis n'a pas pu être rangée (${racine}) : ${(e as Error).message}. Le logiciel réessaiera.` })
   }
+  noterAttente(ctx, 'devis', id, echecs.map((e) => e.lieu))
+  return echecs
 }
 
 /** Fige le devis : montants, date et PDF ne changent plus. */
@@ -326,13 +324,15 @@ export async function emettreDevis(ctx: Contexte, id: number): Promise<{ devis: 
         statut: 'emis', date: contenu.date, valableJusqu: contenu.valableJusqu, totalCents: contenu.totaux.total, contenu: fige,
         emisLe: new Date().toISOString(), pdfFichier: relatif, pdfSha256: createHash('sha256').update(pdf).digest('hex'),
       })
+      // Noté avant de copier : même après une coupure, la copie sera faite.
+      noterAttente(ctx, 'devis', id, ['projet'])
       noter(ctx, 'devis', id, 'émis', { nom: contenu.nom, total: contenu.totaux.total, date: contenu.date })
     })
   } catch (e) {
     rmSync(join(ctx.dossier, relatif), { force: true })
     throw e
   }
-  return { devis: lireDevisDetail(ctx, id), avertissements: ranger(ctx, id) }
+  return { devis: lireDevisDetail(ctx, id), avertissements: rangerDevis(ctx, id).map((e) => e.message).filter(Boolean) }
 }
 
 // ---------------------------------------------------------------- Réponse du client
@@ -391,7 +391,8 @@ export function accepterDevis(ctx: Contexte, id: number, a: AcceptationDevis): D
     const { avertissement } = enregistrerProjet(ctx, { ...lireProjetDetail(ctx, projetId), creerDossier: true })
     if (avertissement) avertissements.push(avertissement)
   }
-  avertissements.push(...ranger(ctx, id))
+  // Si le dossier du projet n'a pas pu être créé, c'est déjà dit.
+  avertissements.push(...rangerDevis(ctx, id).filter((e) => !e.sansDossier || !avertissements.length).map((e) => e.message).filter(Boolean))
   return { devis: lireDevisDetail(ctx, id), projetId, acompteId, avertissements }
 }
 

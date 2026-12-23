@@ -157,7 +157,7 @@ export function FicheProjet({ id }: { id: number }) {
   return (
     <>
       <Entete retour="Retour" titre={nomProjet(p)} sous={<><button type="button" className="lien" onClick={() => nav.aller({ ecran: 'client', id: p.clientId })}>{p.clientNom}</button>{p.reference && `  ·  ${p.reference}`}{'  ·  '}{TYPES_PROJET[p.type]}</>}>
-        {p.dossier && <Bouton icone={<FolderOpen size={16} />} onClick={() => void lancer(() => bureau.ouvrirDossier(p.dossier))}>Ouvrir le dossier</Bouton>}
+        {p.dossier && <Bouton icone={<FolderOpen size={16} />} onClick={() => void lancer(async () => bureau.ouvrirDossier(await ecriture.trouverDossier(id)))}>Ouvrir le dossier</Bouton>}
         {!heures.length && !p.pieces.length && <Bouton discret onClick={() => setOuvert('supprimer')}>Supprimer</Bouton>}
         <Bouton onClick={() => void lancer(async () => { await ecriture.enregistrerProjet({ ...p, archive: !p.archive }); nav.annoncer(p.archive ? 'Projet réactivé.' : 'Projet archivé.') })}>{p.archive ? 'Réactiver' : 'Archiver'}</Bouton>
         <Bouton onClick={() => setOuvert('modifier')}>Modifier</Bouton>
