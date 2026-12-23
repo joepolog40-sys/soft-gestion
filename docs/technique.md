@@ -39,7 +39,7 @@ Une nouvelle fonction s'ajoute dans `src/noyau`, puis dans `src/noyau/api.ts` : 
 - L'ordre est imposé : la FF avant la DA qu'elle déduit, l'avoir avant le retour en brouillon de sa facture, la FF puis la réponse du client avant le devis.
 - Une version corrigée remise en brouillon ne ranime pas l'ancienne : plus rien ne compte jusqu'à la nouvelle émission. La suppression emporte les anciennes versions, les avoirs et la correction en préparation.
 - Les paiements notés sont retirés. Pour seulement remettre une facture à encaisser : `annulerPaiements`.
-- Les copies du PDF sont retirées du projet et de la comptabilité, reconnues à leur empreinte. Un fichier différent n'est jamais touché. Ce qui échoue est réessayé (`copiesARetirer`), comme les copies en attente. L'original reste dans les données, et le nouveau PDF du même nom va dans un sous-dossier (`archiver`).
+- Les copies du PDF sont retirées du projet et de la comptabilité, seulement si le logiciel les a faites : document émis ici (`contenu` rempli), empreinte identique, original intact dans les données, dossier principal actuel. Le PDF d'une facture reprise, un autre fichier et tout ancien dossier principal ne sont jamais touchés. Ce qui échoue est réessayé (`copiesARetirer`), comme les copies en attente. L'original reste dans les données, et le nouveau PDF du même nom va dans un sous-dossier (`archiver`).
 - Avant une suppression, une copie de la base est faite dans `sauvegardes`, sur l'ordinateur seulement. Le contenu supprimé reste aussi dans `journal`.
 - Pour une année passée, l'écran prévient avant et le bilan de cette année le rappelle ensuite.
 - Un projet sans facture ni devis accepté se supprime avec ses heures.

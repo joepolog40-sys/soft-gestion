@@ -45,7 +45,7 @@ const serreEntreprise = (nom: string) => serre(nom.trim().replace(/[\s_,-]+(s\.?
 const seul = (noms: string[]): string | undefined => (noms.length === 1 ? noms[0] : undefined)
 
 /** Vrai si `chemin` est `parent` ou s'y trouve. */
-function dansDossier(parent: string, chemin: string): boolean {
+export function dansDossier(parent: string, chemin: string): boolean {
   if (!parent || !chemin) return false
   const r = relative(resolve(parent), resolve(chemin))
   return !/^\.\.([\\/]|$)/.test(r) && !isAbsolute(r)

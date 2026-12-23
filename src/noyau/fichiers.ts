@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import { typeCourt } from '../commun/pieces'
 import type { Client, PieceBase, Projet } from '../commun/types'
 import type { Contexte } from './base'
-import { dossierComptabilite, dossierFactures } from './dossiers'
+import { dansDossier, dossierComptabilite, dossierFactures } from './dossiers'
 import { nomPropre } from './noms'
 import { lireReglages } from './reglages'
 
@@ -118,8 +118,8 @@ export function copierDansDossiers(
 /** Dossier où une copie a pu être rangée. */
 export interface EmplacementCopie { racine: string; sous: string }
 
-/** Copies d'un document remis en brouillon ou supprimé, reconnues à leur contenu exact. */
-interface CopieARetirer { nom: string; sha256: string; taille: number | null; dossiers: EmplacementCopie[] }
+/** Copies d'un document remis en brouillon ou supprimé, reconnues à leur contenu exact. `original` : le PDF gardé dans les données. */
+interface CopieARetirer { nom: string; sha256: string; original: string; dossiers: EmplacementCopie[] }
 
 const A_RETIRER = 'copiesARetirer'
 
@@ -133,11 +133,14 @@ function garderARetirer(ctx: Contexte, liste: CopieARetirer[]): void {
   else ctx.base.executer('INSERT INTO reglages (cle, valeur) VALUES (?, ?) ON CONFLICT (cle) DO UPDATE SET valeur = excluded.valeur', A_RETIRER, JSON.stringify(liste))
 }
 
+/** Document émis par ce logiciel. Le PDF d'un ancien document repris n'est pas de lui : l'original du menuisier ne se retire jamais. */
+type DocumentEmis = { contenu: string | null; pdfFichier: string | null; pdfSha256: string | null }
+export const pdfDuLogiciel = (d: DocumentEmis) => d.contenu !== null && d.pdfFichier !== null && d.pdfSha256 !== null
+
 /** À noter dans la transaction du retrait : même après une coupure, les copies seront retirées. */
-export function noterRetrait(ctx: Contexte, nom: string, d: { pdfFichier: string | null; pdfSha256: string | null }, dossiers: EmplacementCopie[]): void {
-  if (!d.pdfFichier || !d.pdfSha256 || !dossiers.length) return
-  const taille = statSync(join(ctx.dossier, d.pdfFichier), { throwIfNoEntry: false })?.size ?? null
-  garderARetirer(ctx, [...copiesARetirer(ctx), { nom, sha256: d.pdfSha256, taille, dossiers }])
+export function noterRetrait(ctx: Contexte, nom: string, d: DocumentEmis, dossiers: EmplacementCopie[]): void {
+  if (!pdfDuLogiciel(d) || !dossiers.length) return
+  garderARetirer(ctx, [...copiesARetirer(ctx), { nom, sha256: d.pdfSha256!, original: d.pdfFichier!, dossiers }])
 }
 
 /** Où `copierDansDossiers` range les copies de cette pièce. */
@@ -152,7 +155,15 @@ export function dossiersPiece(ctx: Contexte, p: PieceBase, date: string, client:
 
 const empreinte = (chemin: string) => createHash('sha256').update(readFileSync(chemin)).digest('hex')
 
-/** Retire les copies identiques au PDF d'origine. Un autre fichier, même du même nom, n'est jamais touché. Rend ce qui reste à faire. */
+/** Dans le dossier principal ou la comptabilité d'aujourd'hui. Un ancien dossier, quitté depuis, n'est plus jamais modifié. */
+function enService(ctx: Contexte, dossier: string): boolean {
+  return [lireReglages(ctx).dossiers.racine, dossierComptabilite(ctx)].some((actuel) => actuel !== '' && dansDossier(actuel, dossier))
+}
+
+/**
+ * Retire les copies faites par le logiciel, reconnues à leur contenu exact, tant que l'original est intact dans les données : rien
+ * ne se perd. Un autre fichier, même du même nom, n'est jamais touché. Rend ce qui n'a pas pu être retiré.
+ */
 export function retirerCopies(ctx: Contexte): string[] {
   const liste = copiesARetirer(ctx)
   if (!liste.length) return []
@@ -161,9 +172,20 @@ export function retirerCopies(ctx: Contexte): string[] {
   for (const c of liste) {
     // Émis de nouveau à l'identique : ces copies sont les siennes.
     if (ctx.base.une("SELECT 1 FROM pieces WHERE pdf_sha256 = ? UNION ALL SELECT 1 FROM devis WHERE pdf_sha256 = ?", c.sha256, c.sha256)) continue
+    const original = join(ctx.dossier, c.original)
+    const taille = statSync(original, { throwIfNoEntry: false })?.size
+    if (taille === undefined || empreinte(original) !== c.sha256) {
+      messages.push(`L'original de ${c.nom} manque dans les données du logiciel : ses copies restent dans les dossiers.`)
+      continue
+    }
     const dossiers = c.dossiers.filter(({ racine, sous }) => {
       const dossier = join(racine, sous)
+      if (!enService(ctx, racine)) {
+        if (existsSync(dossier)) messages.push(`Le PDF de ${c.nom} reste dans ${dossier}, un dossier que le logiciel n'utilise plus.`)
+        return false
+      }
       try {
+        let retires = 0
         if (!existsSync(racine)) throw new Error('dossier introuvable')
         if (!existsSync(dossier)) return false
         for (const nom of readdirSync(dossier)) {
@@ -171,10 +193,10 @@ export function retirerCopies(ctx: Contexte): string[] {
           if (!/\.pdf$/i.test(nom)) continue
           const infos = statSync(chemin)
           // La taille d'abord : un fichier resté en ligne n'est pas téléchargé pour rien.
-          if (infos.isFile() && (c.taille === null || infos.size === c.taille) && empreinte(chemin) === c.sha256) unlinkSync(chemin)
+          if (infos.isFile() && infos.size === taille && empreinte(chemin) === c.sha256) { unlinkSync(chemin); retires++ }
         }
-        // Le dossier « F77 » d'une facture qui n'existe plus s'en va s'il est vide.
-        if (/^F\d/.test(sous) && !readdirSync(dossier).length) rmdirSync(dossier)
+        // Le dossier « F77 » d'une facture qui n'existe plus s'en va avec sa dernière copie.
+        if (retires && /^F\d/.test(sous) && !readdirSync(dossier).length) rmdirSync(dossier)
         return false
       } catch (e) {
         messages.push(`Le PDF de ${c.nom} n'a pas pu être retiré (${dossier}) : ${(e as Error).message}. S'il est ouvert, fermez-le. Le logiciel réessaiera.`)

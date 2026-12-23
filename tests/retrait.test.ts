@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, test } from 'vitest'
 import type { NouvellePiece } from '../src/commun/types'
@@ -7,13 +7,14 @@ import type { Contexte } from '../src/noyau/base'
 import { lireBilan } from '../src/noyau/bilan'
 import { refaireCopies } from '../src/noyau/copies'
 import { accepterDevis, corrigerDevis, creerDevis, emettreDevis, enregistrerDevis, listerDevis, lireDevisDetail, prochainNumeroDevis, refuserDevis, rouvrirDevis } from '../src/noyau/devis'
+import { changerReglages } from '../src/noyau/dossiers'
 import { enregistrerHeure, listerHeures } from '../src/noyau/heures'
 import {
   actualiserBrouillon, annulerAvoir, annulerPaiements, cheminPdf, controlerPiece, corrigerPiece, creerAvoir, creerPiece, emettrePiece, enregistrerBrouillon,
   enregistrerPaiement, lirePieceDetail, listerPieces, prochainNumero, rangerPiece,
 } from '../src/noyau/pieces'
 import { lireProjetDetail } from '../src/noyau/projets'
-import { enregistrerReglages } from '../src/noyau/reglages'
+import { enregistrerReglages, lireReglages } from '../src/noyau/reglages'
 import {
   prevoirRetrait, prevoirRetraitDevis, remettreDevisEnBrouillon, remettreEnBrouillon, supprimerBrouillon, supprimerDevis, supprimerDevisEmis, supprimerEmise,
 } from '../src/noyau/retrait'
@@ -253,6 +254,41 @@ describe('les copies à retirer', () => {
     supprimerEmise(ctx, f.id)
     expect(readdirSync(dossier).sort()).toEqual(['annoté.pdf', 'notes.txt'])
     expect(pdfs(racine)).toHaveLength(1)
+  })
+
+  test('le PDF d’une facture reprise de l’ancienne comptabilité reste où il est', async () => {
+    const { ctx, racine, c } = chantier()
+    const f = await facture(ctx, c.id)
+    // Une facture reprise a un PDF fait ailleurs, et aucun contenu produit par le logiciel.
+    ctx.base.executer("UPDATE pieces SET contenu = NULL, cle_import = 'ancienne' WHERE id = ?", f.id)
+    const avant = pdfs(racine)
+    expect(avant.length).toBeGreaterThan(0)
+    expect(prevoirRetrait(ctx, f.id, 'suppression').consequences.join()).toMatch(/Le PDF d'origine.*reste où il est/)
+    supprimerEmise(ctx, f.id)
+    expect(refaireCopies(ctx)).toEqual([])
+    expect(pdfs(racine)).toEqual(avant)
+  })
+
+  test('un ancien dossier principal n’est plus jamais modifié', async () => {
+    const { ctx, racine, p, da, e1 } = chantier()
+    const f = await emettre(ctx, creerPiece(ctx, da(e1)).id)
+    const avant = readdirSync(racine, { recursive: true, encoding: 'utf8' }).sort()
+    const neuf = dossierTemporaire()
+    changerReglages(ctx, { ...lireReglages(ctx), dossiers: { ...lireReglages(ctx).dossiers, racine: neuf, comptabilite: neuf } })
+    // Ce projet n'a pas été copié : il pointe encore vers l'ancien dossier.
+    expect(lireProjetDetail(ctx, p.id).dossier.startsWith(racine)).toBe(true)
+    expect(supprimerEmise(ctx, f.id).join()).toMatch(/reste dans .*F40, un dossier que le logiciel n'utilise plus/)
+    expect(refaireCopies(ctx)).toEqual([])
+    expect(readdirSync(racine, { recursive: true, encoding: 'utf8' }).sort()).toEqual(avant)
+  })
+
+  test('si l’original manque dans les données, aucune copie n’est retirée', async () => {
+    const { ctx, racine, da, e1 } = chantier()
+    const f = await emettre(ctx, creerPiece(ctx, da(e1)).id)
+    const avant = pdfs(racine)
+    rmSync(cheminPdf(ctx, f.id))
+    expect(supprimerEmise(ctx, f.id).join()).toMatch(/L'original de F40 DA1 manque.*ses copies restent/)
+    expect(pdfs(racine)).toEqual(avant)
   })
 
   test('un dossier indisponible : la copie est retirée dès son retour, sauf si la même facture est de nouveau émise', async () => {

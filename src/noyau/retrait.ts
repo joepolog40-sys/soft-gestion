@@ -6,7 +6,7 @@ import type { DevisDetail, Paiement, PieceDetail, Retrait, SorteRetrait } from '
 import { ErreurMetier, noter, type Contexte } from './base'
 import { lireClient } from './clients'
 import { dossiersDevis, factureDuDevis, lireBase, lireDevisDetail, type LigneBase } from './devis'
-import { dossiersPiece, noterAttente, noterRetrait, retirerCopies } from './fichiers'
+import { dossiersPiece, noterAttente, noterRetrait, pdfDuLogiciel, retirerCopies } from './fichiers'
 import { deduiteSur, lirePiece, lirePieceDetail, type LignePiece } from './pieces'
 import { lireProjet } from './projets'
 import { sauvegarderAvant } from './sauvegarde'
@@ -78,7 +78,8 @@ export function prevoirRetrait(ctx: Contexte, id: number, sorte: SorteRetrait): 
     consequences.push(`Le paiement de ${formaterCHF(v.montant)}${v.date ? ` du ${formaterDate(v.date)}` : ''} est retiré${sorte === 'brouillon' ? ', à noter de nouveau ensuite' : ''}.`)
   if (p.projetId !== null && p.type !== 'AV' && ctx.base.une('SELECT 1 FROM piece_heures WHERE piece_id = ? AND facturee = 1', id))
     consequences.push(sorte === 'brouillon' ? 'Ses heures peuvent de nouveau être modifiées.' : 'Ses heures restent notées et redeviennent à facturer.')
-  if (famille.some((x) => x.pdfFichier)) consequences.push("Son PDF est retiré du dossier du projet et de la comptabilité. L'original reste dans les données du logiciel.")
+  if (famille.some(pdfDuLogiciel)) consequences.push("Son PDF est retiré du dossier du projet et de la comptabilité. L'original reste dans les données du logiciel.")
+  if (famille.some((x) => x.pdfFichier && !pdfDuLogiciel(x))) consequences.push("Le PDF d'origine, repris de l'ancienne comptabilité, reste où il est.")
   if (sorte === 'suppression' && p.type !== 'AV' && !ctx.base.toutes<{ id: number }>('SELECT id FROM pieces WHERE numero = ?', p.numero).some((x) => !famille.some((f) => f.id === x.id)))
     consequences.push(`Plus aucune facture ne porte le numéro ${p.numero}.`)
   if (p.statut === 'emise') {
@@ -194,7 +195,7 @@ export function prevoirRetraitDevis(ctx: Contexte, id: number, sorte: SorteRetra
     consequences: [
       sorte === 'brouillon' ? `${nomDevis(d)} redevient modifiable.` : `${nomDevis(d)} disparaît de la liste.`,
       ...(autres.length ? [`Sont aussi supprimés : ${autres.map(nomDevis).join(', ')}.`] : []),
-      "Son PDF est retiré du dossier du projet ou du client. L'original reste dans les données du logiciel.",
+      pdfDuLogiciel(d) ? "Son PDF est retiré du dossier du projet ou du client. L'original reste dans les données du logiciel." : "Son PDF d'origine reste où il est.",
     ],
     attention: [`Si le client a déjà reçu ${nomDevis(d)}, prévenez-le.`],
   }
