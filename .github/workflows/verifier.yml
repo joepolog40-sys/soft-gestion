@@ -19,7 +19,9 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
+      # Avec les versions publiées : tests/publiees.test.ts compare la structure des données à la leur.
       - uses: actions/checkout@v6
+        with: { fetch-depth: 0 }
       - uses: actions/setup-node@v6
         with: { node-version: 24, cache: npm }
       - run: sudo apt-get update && sudo apt-get install -y poppler-utils xvfb
@@ -34,7 +36,9 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 35
     steps:
+      # Avec les versions publiées : tests/publiees.test.ts compare la structure des données à la leur.
       - uses: actions/checkout@v6
+        with: { fetch-depth: 0 }
       - uses: actions/setup-node@v6
         with: { node-version: 24, cache: npm }
       - run: npm ci
@@ -71,6 +75,17 @@ jobs:
           Start-Process "$env:ProgramFiles\Soft Gestion\Uninstall Soft Gestion.exe" -ArgumentList '/S' -Wait
           Start-Sleep 10
           if (Test-Path "$env:ProgramFiles\Soft Gestion\Soft Gestion.exe") { throw 'La désinstallation a échoué' }
+      # Le plus long saut possible : de la première version publiée à celle-ci, sans passer par les autres.
+      - name: Se mettre à jour en sautant toutes les versions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: |
+          Remove-Item "$env:APPDATA\Soft Gestion" -Recurse -Force
+          ./outils/installer-premiere.ps1
+          $env:VERSION_SUIVANTE = '99.0.0'
+          npx playwright test -c playwright.maj.config.ts --trace off
+          if ($LASTEXITCODE) { throw 'La mise à jour depuis la première version publiée a échoué' }
       - uses: actions/upload-artifact@v6
         with:
           name: installateur-windows

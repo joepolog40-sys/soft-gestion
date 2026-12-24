@@ -43,11 +43,23 @@ test('le logiciel installé se met à jour sans perdre les données', async () =
   appli.process().stdout?.on('data', (d) => console.log(`[logiciel] ${d}`))
   appli.process().stderr?.on('data', (d) => console.log(`[logiciel] ${d}`))
   const donnees = join(await appli.evaluate(({ app }) => app.getPath('userData')), 'donnees')
-  const cree = await page.evaluate(() => window.pont.appeler('ecriture', 'enregistrerClient', [{
+  // Le logiciel de départ peut être une ancienne version publiée : n'utiliser ici que ce qu'elles ont toutes.
+  const ecrire = async (nom: string, valeur: object): Promise<{ id: number }> => {
+    const r = await page.evaluate(([n, v]) => window.pont.appeler('ecriture', n, [v]), [nom, valeur] as const)
+    if (!r.ok) throw new Error(`${nom} : ${r.message}`)
+    return r.valeur as { id: number }
+  }
+  const client = await ecrire('enregistrerClient', {
     nom: 'Client Avant Mise à Jour', code: 'MAJ', rue: '', numeroRue: '', npa: '', localite: '', pays: 'CH',
     email: '', telephone: '', notes: '', delaiJours: null, archive: false,
-  }]))
-  expect(cree.ok).toBe(true)
+  })
+  const projet = await ecrire('enregistrerProjet', {
+    clientId: client.id, numero: '12345', clientFinal: '', lieu: '', objet: 'Projet avant mise à jour', reference: '', type: 'technique', mode: 'heures',
+    tarifHoraire: 9500, tarifDeplacement: 4000, montantPrevu: null, dossier: '', notes: '', archive: false, etapes: [],
+  })
+  await ecrire('enregistrerHeure', {
+    date: '2026-11-02', projetId: projet.id, etapeId: null, description: 'Heures avant mise à jour', plages: '', heuresC: 3500, heuresNc: 0, trajet: '', deplacement: 0,
+  })
 
   await expect(page.getByText(`La version ${SUIVANTE} est prête.`)).toBeVisible({ timeout: 180_000 })
   const ferme = appli.waitForEvent('close', { timeout: 60_000 })
@@ -70,8 +82,10 @@ test('le logiciel installé se met à jour sans perdre les données', async () =
   appli = await _electron.launch({ executablePath: EXE, args: [] })
   page = await appli.firstWindow()
   expect(await appli.evaluate(({ app }) => app.getVersion())).toBe(SUIVANTE)
-  const clients = await page.evaluate(() => window.pont.appeler('lecture', 'clients', []))
-  expect(JSON.stringify(clients)).toContain('Client Avant Mise à Jour')
+  const relire = (nom: string, args: unknown[]) => page.evaluate(([n, a]) => window.pont.appeler('lecture', n, a), [nom, args] as const)
+  expect(await relire('client', [client.id])).toMatchObject({ ok: true, valeur: { nom: 'Client Avant Mise à Jour' } })
+  expect(await relire('projet', [projet.id])).toMatchObject({ ok: true, valeur: { objet: 'Projet avant mise à jour', tarifHoraire: 9500 } })
+  expect(await relire('heures', [{}])).toMatchObject({ ok: true, valeur: [{ description: 'Heures avant mise à jour', heuresC: 3500 }] })
   await appli.close()
   serveur.close()
 })

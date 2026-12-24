@@ -1,11 +1,11 @@
-# Installe une ancienne version sous Windows et vérifie qu'elle trouve sur GitHub la version publiée, puis l'installe.
+# Installe la première version publiée sous Windows et vérifie qu'elle trouve sur GitHub la version publiée, puis l'installe.
 name: Vérifier une version publiée
 
 on:
   workflow_dispatch:
   # Quand cet essai change, il se vérifie sur la dernière version publiée.
   pull_request:
-    paths: [.github/workflows/verifier-publication.yml, tests/maj/**]
+    paths: [.github/workflows/verifier-publication.yml, outils/installer-premiere.ps1, tests/maj/**]
   workflow_call:
     inputs:
       version: { type: string, required: true }
@@ -23,13 +23,11 @@ jobs:
       - uses: actions/setup-node@v6
         with: { node-version: 24, cache: npm }
       - run: npm ci
-      - run: npm version 0.0.1 --no-git-tag-version
-      - run: npm run installateur
-      - name: Installer l'ancienne version
+      - name: Installer la première version publiée
+        env:
+          GH_TOKEN: ${{ github.token }}
         shell: pwsh
-        run: |
-          Start-Process (Get-ChildItem installateur/*.exe | Select-Object -First 1).FullName -ArgumentList '/S' -Wait
-          if (-not (Test-Path "$env:ProgramFiles\Soft Gestion\Soft Gestion.exe")) { throw "L'installation a échoué" }
+        run: ./outils/installer-premiere.ps1
       - name: Se mettre à jour depuis GitHub
         env:
           DEPUIS_GITHUB: '1'

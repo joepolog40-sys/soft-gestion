@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { describe, expect, onTestFinished, test } from 'vitest'
 import { Base, type Contexte } from '../src/noyau/base'
-import { ouvrir } from '../src/noyau/index'
+import { NOM_BASE, ouvrir } from '../src/noyau/index'
 import { MIGRATIONS } from '../src/noyau/migrations'
 import { creerPiece, listerPieces, lirePieceDetail } from '../src/noyau/pieces'
 import { listerHeures } from '../src/noyau/heures'
@@ -66,6 +66,44 @@ describe.each(VERSIONS)('une sauvegarde de la structure %i', (version) => {
     expect(relu.base.toutes('PRAGMA foreign_key_check')).toEqual([])
     // Même structure qu'une base neuve : une migration déjà publiée n'a pas été modifiée.
     expect(structure(relu.base)).toEqual(structure(contexte().base))
+  })
+
+  /** Les données installées d'un logiciel resté à cette structure. */
+  function installee(): string {
+    const dossier = join(dossierTemporaire(), 'donnees')
+    mkdirSync(dossier)
+    importer(lire(version).sql, join(dossier, NOM_BASE))
+    return dossier
+  }
+
+  test('se met à jour d’un coup comme version par version', () => {
+    const [direct, parEtapes] = [installee(), installee()]
+    for (let v = version + 1; v <= MIGRATIONS.length; v++) {
+      const base = new Base(join(parEtapes, NOM_BASE))
+      base.migrer(v)
+      expect(base.version).toBe(v)
+      base.fermer()
+    }
+    const [a, b] = [rouvrir(direct), rouvrir(parEtapes)]
+    expect(a.base.version).toBe(MIGRATIONS.length)
+    expect(relever(a)).toEqual(relever(b))
+    expect(structure(a.base)).toEqual(structure(b.base))
+    // L'état d'avant est gardé, une seule fois.
+    expect(listerSauvegardes(a)).toHaveLength(version < MIGRATIONS.length ? 1 : 0)
+  })
+
+  test.runIf(version < 4)('une étape qui échoue ne compte pas comme faite, et la mise à jour reprend', () => {
+    const [dossier, temoin] = [installee(), installee()]
+    // L'étape 4 bute sur une table déjà là, après avoir commencé à changer les autres.
+    const base = new Base(join(dossier, NOM_BASE))
+    onTestFinished(() => { if (base.db.isOpen) base.fermer() })
+    base.db.exec('CREATE TABLE conditions (x)')
+    expect(() => base.migrer()).toThrow(/already exists/)
+    expect(base.version).toBe(3)
+    expect(base.toutes("SELECT 1 FROM pragma_table_info('piece_heures') WHERE name = 'tarif_horaire'")).toEqual([])
+    base.db.exec('DROP TABLE conditions')
+    base.fermer()
+    expect(relever(rouvrir(dossier))).toEqual(relever(rouvrir(temoin)))
   })
 
   test('permet de continuer le travail, et se sauvegarde à nouveau', async () => {

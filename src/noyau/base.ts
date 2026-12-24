@@ -37,10 +37,14 @@ export class Base {
     return (this.db.prepare('PRAGMA user_version').get() as { user_version: number }).user_version
   }
 
-  migrer(): void {
+  /**
+   * Fait une à une toutes les étapes qui manquent, quel que soit le nombre de versions sautées. Une étape et son
+   * numéro sont enregistrés ensemble : après une coupure, la suite reprend à la bonne. `jusqua` ne sert qu'aux tests.
+   */
+  migrer(jusqua = MIGRATIONS.length): void {
     if (this.version > MIGRATIONS.length)
       throw new ErreurMetier('Ces données viennent d’une version plus récente du logiciel. Installez la dernière version.')
-    for (let v = this.version; v < MIGRATIONS.length; v++) {
+    for (let v = this.version; v < jusqua; v++) {
       this.transaction(() => {
         this.db.exec(MIGRATIONS[v]!)
         this.db.exec(`PRAGMA user_version = ${v + 1}`)

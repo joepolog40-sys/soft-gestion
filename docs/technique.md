@@ -108,6 +108,13 @@ Tout est dans `%APPDATA%\Soft Gestion\donnees` : `gestion.sqlite`, `factures\<an
 
 `tests/structures` contient, pour chaque version de la structure, une base inventée produite par le code de l'époque (`v3.sql`) et tout ce que le logiciel en montrait (`v3.attendu.json`). `tests/anciennes.test.ts` recharge chacune d'elles à chaque modification et compare chaque fiche et chaque total.
 
+**Versions sautées.** Un logiciel installé retient le numéro de sa structure (`user_version`), jamais celui de sa version. `migrer` fait une à une toutes les étapes qui lui manquent : passer de la 0.2.2 à la dernière donne la même base que passer par chacune. Cela tient à une condition : la place et le contenu d'une étape publiée ne changent plus. Sinon, un logiciel qui l'a déjà faite croirait avoir le changement et ne le recevrait jamais.
+
+- `tests/publiees.test.ts` compare les étapes et les bases d'exemple à celles de chaque version publiée, lues dans les tags Git.
+- `tests/anciennes.test.ts` met à jour chaque structure d'un coup et étape par étape, et compare. Il vérifie aussi qu'une étape qui échoue n'est pas notée comme faite.
+- Deux branches qui ajoutent chacune une étape : la dernière fusionnée passe à la fin et se fige à nouveau.
+- Tout changement de ce qui est enregistré suit la même règle, aussi hors des tables : JSON des réglages, `mode.json`, `etat-sauvegarde.json`. Soit une étape de `MIGRATIONS` le convertit, soit le code sait toujours lire l'ancienne forme. Ne jamais supposer que la version précédente était installée.
+
 Pour changer la structure :
 
 1. Ajouter une entrée à la fin de `MIGRATIONS`, qui garde ou convertit toutes les données existantes.
@@ -138,7 +145,7 @@ Réglages, « Charger des données existantes… » lit un fichier JSON prépar�
 
 Les versions viennent des « Releases » du dépôt public `soft-gestion` (`build.publish` dans `package.json`), publiées par `.github/workflows/publier.yml` avec le jeton intégré de GitHub. Il n'y a aucune clé à gérer, ni aucun jeton dans le logiciel. Ce dépôt doit rester public : sinon le logiciel installé ne pourrait plus lire ses mises à jour. Ne jamais changer `appId`, `productName` ni le nom du dépôt après la première installation : le logiciel installé ne trouverait plus ses mises à jour ou ses données.
 
-GitHub teste une vraie mise à jour sous Windows (`tests/maj`) : avant la fusion depuis un serveur local, puis après chaque publication depuis GitHub (`verifier-publication.yml`). La question de Windows n'y apparaît pas : à essayer sur un vrai PC.
+GitHub teste une vraie mise à jour sous Windows (`tests/maj`) : avant la fusion depuis un serveur local, puis après chaque publication depuis GitHub (`verifier-publication.yml`). Les deux partent de la première version publiée et sautent toutes les autres. La question de Windows n'y apparaît pas : à essayer sur un vrai PC.
 
 ## Suivi des modules
 
